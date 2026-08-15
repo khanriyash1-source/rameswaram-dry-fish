@@ -68,6 +68,11 @@ function toRupees(paise) {
 
 app.use('/images', express.static(path.join(__dirname, 'public/images')));
 
+// Health endpoint for uptime monitors (keeps free tier warm)
+app.get('/health', (req, res) => {
+  res.json({ status: 'ok', time: new Date().toISOString() });
+});
+
 // Privacy policy page
 app.get('/privacy-policy', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'privacy-policy.html'));
