@@ -32,7 +32,9 @@ cloudinary.config({
   api_secret: process.env.CLOUDINARY_API_SECRET,
 });
 
-// Multer config for file uploads
+// Multer config for file uploads — ensure dir exists first: multer will NOT
+// create it, and /tmp/uploads/ is absent on Render (every upload failed).
+fs.mkdirSync('/tmp/uploads/', { recursive: true });
 const upload = multer({ dest: '/tmp/uploads/' });
 
 // Product catalog for website
@@ -98,6 +100,7 @@ app.post('/api/v1/upload', upload.single('image'), async (req, res) => {
     res.json({ success: true, data: { url: result.secure_url, publicId: result.public_id } });
   } catch (error) {
     console.error('Upload error:', error.message);
+    if (req.file) fs.unlink(req.file.path, () => {});
     res.status(500).json({ success: false, message: 'Upload failed: ' + error.message });
   }
 });
