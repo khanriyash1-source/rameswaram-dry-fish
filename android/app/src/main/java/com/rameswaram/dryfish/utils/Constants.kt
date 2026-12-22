@@ -13,6 +13,8 @@ object Constants {
     const val KEY_USER_AVATAR = "user_avatar"
     const val KEY_DARK_MODE = "dark_mode"
     const val KEY_LANGUAGE = "language"
+    const val KEY_CHECKOUT_ATTEMPT_KEY = "checkout_attempt_key"
+    const val KEY_CHECKOUT_ATTEMPT_ORDER_ID = "checkout_attempt_order_id"
 
     const val CACHE_EXPIRY = 30 * 60 * 1000L
 
@@ -31,7 +33,7 @@ object Constants {
 
     val ADMIN_EMAILS = setOf(
         "godofwarvetri999@gmail.com",
-        "khanriyash1@gmail.com",
-        "rameswarandryfish1@gmail.com"
+        "riyashkhan07122004@gmail.com",
+        "rameswaramdryfish1@gmail.com"
     )
 }

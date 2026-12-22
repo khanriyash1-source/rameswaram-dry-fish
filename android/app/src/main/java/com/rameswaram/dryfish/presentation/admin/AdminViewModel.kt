@@ -149,6 +149,22 @@ class AdminViewModel(
         }
     }
 
+    fun collectCodPayment(orderId: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            when (val result = adminRepository.collectCodPayment(orderId)) {
+                is Resource.Success -> {
+                    loadOrders()
+                    loadDashboard()
+                }
+                is Resource.Error -> _uiState.value = _uiState.value.copy(
+                    error = result.message, isLoading = false
+                )
+                else -> {}
+            }
+        }
+    }
+
     fun loadUsers() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
@@ -183,26 +199,6 @@ class AdminViewModel(
                 else -> {
                     Log.w("AdminViewModel", "syncProducts: unexpected result")
                 }
-            }
-        }
-    }
-
-    fun resetAllData() {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            Log.d("AdminViewModel", "resetAllData: starting...")
-            when (val result = adminRepository.resetAllData()) {
-                is Resource.Success -> {
-                    Log.d("AdminViewModel", "resetAllData: ${result.data}")
-                    loadDashboard()
-                }
-                is Resource.Error -> {
-                    Log.e("AdminViewModel", "resetAllData: FAILED: ${result.message}")
-                    _uiState.value = _uiState.value.copy(
-                        error = result.message, isLoading = false
-                    )
-                }
-                else -> {}
             }
         }
     }

@@ -5,7 +5,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 
 sealed class RazorpayEvent {
-    data class Success(val paymentId: String) : RazorpayEvent()
+    data class Success(
+        val paymentId: String,
+        val razorpayOrderId: String = "",
+        val signature: String = ""
+    ) : RazorpayEvent()
     data class Error(val code: Int, val response: String) : RazorpayEvent()
 }
 

@@ -19,10 +19,17 @@ data class Order(
     val createdAt: String,
     val updatedAt: String,
     val estimatedDelivery: String?,
-    val paymentId: String? = null
+    val paymentId: String? = null,
+    val cod: CodPaymentInfo? = null
 ) {
     constructor() : this("", "", "", emptyList(), OrderStatus.PENDING, emptyList(), Address(), PaymentMethod.COD, "", 0.0, 0.0, 0.0, 0.0, null, null, "", "", null)
 }
+
+data class CodPaymentInfo(
+    val status: String = "PENDING",
+    val collectedAt: String? = null,
+    val collectedBy: String? = null
+)
 
 data class OrderItem(
     val productId: String,

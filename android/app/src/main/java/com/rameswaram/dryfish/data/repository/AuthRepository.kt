@@ -8,7 +8,6 @@ import com.google.android.gms.auth.api.signin.GoogleSignInClient
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
-import com.rameswaram.dryfish.data.api.ApiService
 import com.rameswaram.dryfish.domain.model.User
 import com.rameswaram.dryfish.utils.Constants
 import com.rameswaram.dryfish.utils.Resource
@@ -21,7 +20,6 @@ import kotlinx.coroutines.tasks.await
 
 class AuthRepository(
     private val context: Context,
-    private val apiService: ApiService,
     private val firebaseAuth: FirebaseAuth,
     private val firestoreRepository: FirestoreRepository
 ) {
@@ -60,6 +58,14 @@ class AuthRepository(
                 )
             }
         }
+        firebaseAuth.addAuthStateListener { auth ->
+            val firebaseUid = auth.currentUser?.uid ?: return@addAuthStateListener
+            val storedUid = prefs.getString(Constants.KEY_USER_ID, null)
+            if (storedUid != null && storedUid != firebaseUid) {
+                prefs.edit().putString(Constants.KEY_USER_ID, firebaseUid).apply()
+                _currentUser.value = _currentUser.value?.copy(id = firebaseUid)
+            }
+        }
     }
 
     suspend fun signInWithGoogle(
@@ -69,13 +75,24 @@ class AuthRepository(
         email: String? = null,
         photoUrl: String? = null
     ): Resource<User> {
-        val localUserId = googleUserId ?: idToken.hashCode().toString()
+        try {
+            val credential = GoogleAuthProvider.getCredential(idToken, null)
+            firebaseAuth.signInWithCredential(credential).await()
+            persistFirebaseToken()
+            Log.d("DryFishAuth", "Firebase Auth sign-in: SUCCESS")
+        } catch (e: Exception) {
+            Log.e("DryFishAuth", "Firebase Auth sign-in: FAILED: ${e.message}", e)
+            return Resource.Error("Google sign-in failed. Please try again.")
+        }
+
+        val firebaseUser = firebaseAuth.currentUser
+            ?: return Resource.Error("Google sign-in failed. Please try again.")
         val user = User(
-            id = localUserId,
-            name = displayName ?: "User",
-            email = email ?: "",
-            phone = null,
-            avatar = photoUrl
+            id = firebaseUser.uid,
+            name = firebaseUser.displayName?.takeIf { it.isNotBlank() } ?: displayName ?: "User",
+            email = firebaseUser.email ?: email ?: "",
+            phone = firebaseUser.phoneNumber,
+            avatar = firebaseUser.photoUrl?.toString() ?: photoUrl
         )
 
         saveLocalCache(user)
@@ -83,31 +100,6 @@ class AuthRepository(
         _isLoggedIn.value = true
 
         CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val response = apiService.googleLogin(mapOf("token" to idToken))
-                if (response.isSuccessful && response.body()?.success == true) {
-                    val backendUser = response.body()?.data
-                    if (backendUser != null) {
-                        val merged = user.copy(
-                            name = user.name.ifEmpty { backendUser.name },
-                            email = user.email.ifEmpty { backendUser.email },
-                            phone = backendUser.phone,
-                            avatar = user.avatar ?: backendUser.avatar
-                        )
-                        saveLocalCache(merged)
-                        _currentUser.value = merged
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e("DryFishAuth", "Backend login failed: ${e.message}", e)
-            }
-            try {
-                val credential = GoogleAuthProvider.getCredential(idToken, null)
-                firebaseAuth.signInWithCredential(credential).await()
-                Log.d("DryFishAuth", "Firebase Auth sign-in: SUCCESS")
-            } catch (e: Exception) {
-                Log.e("DryFishAuth", "Firebase Auth sign-in: FAILED: ${e.message}", e)
-            }
             val firestoreResult = firestoreRepository.saveUser(user)
             if (firestoreResult is Resource.Error) {
                 Log.e("DryFishAuth", "Firestore saveUser: FAILED: ${firestoreResult.message}")
@@ -117,6 +109,16 @@ class AuthRepository(
         }
 
         return Resource.Success(user)
+    }
+
+    private suspend fun persistFirebaseToken(forceRefresh: Boolean = true) {
+        val firebaseUser = firebaseAuth.currentUser
+            ?: throw IllegalStateException("Firebase user unavailable")
+        val token = firebaseUser.getIdToken(forceRefresh).await().token
+        if (token.isNullOrBlank()) {
+            throw IllegalStateException("Firebase ID token unavailable")
+        }
+        prefs.edit().putString(Constants.KEY_AUTH_TOKEN, token).apply()
     }
 
     fun logout() {
@@ -148,4 +150,24 @@ class AuthRepository(
 
     fun getSavedUserId(): String? = prefs.getString(Constants.KEY_USER_ID, null)
     fun getSavedUid(): String? = prefs.getString(Constants.KEY_USER_ID, null)
+
+    fun getCheckoutAttempt(key: String): String? {
+        if (prefs.getString(Constants.KEY_CHECKOUT_ATTEMPT_KEY, null) != key) return null
+        return prefs.getString(Constants.KEY_CHECKOUT_ATTEMPT_ORDER_ID, null)
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    fun saveCheckoutAttempt(key: String, orderId: String) {
+        prefs.edit()
+            .putString(Constants.KEY_CHECKOUT_ATTEMPT_KEY, key)
+            .putString(Constants.KEY_CHECKOUT_ATTEMPT_ORDER_ID, orderId)
+            .apply()
+    }
+
+    fun clearCheckoutAttempt() {
+        prefs.edit()
+            .remove(Constants.KEY_CHECKOUT_ATTEMPT_KEY)
+            .remove(Constants.KEY_CHECKOUT_ATTEMPT_ORDER_ID)
+            .apply()
+    }
 }

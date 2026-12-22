@@ -1,0 +1,104 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in [
+          'godofwarvetri999@gmail.com',
+          'riyashkhan07122004@gmail.com',
+          'rameswaramdryfish1@gmail.com'
+        ];
+    }
+
+    function isSafeProfileUpdate() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+        'id',
+        'name',
+        'email',
+        'phone',
+        'avatar',
+        'isTamilLanguage',
+        'defaultAddressId',
+        'updatedAt'
+      ]);
+    }
+
+    match /admin_products/{productId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /all_orders/{orderId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /payment_intents/{orderId} {
+      allow read, write: if false;
+    }
+
+    match /order_anomalies/{orderId} {
+      allow read, write: if false;
+    }
+
+    match /webhook_events/{eventId} {
+      allow read, write: if false;
+    }
+
+    match /razorpay_order_index/{razorpayOrderId} {
+      allow read, write: if false;
+    }
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId)
+        && request.resource.data.keys().hasOnly([
+          'id',
+          'name',
+          'email',
+          'phone',
+          'avatar',
+          'isTamilLanguage',
+          'defaultAddressId',
+          'createdAt',
+          'updatedAt'
+        ]);
+      allow update: if isOwner(userId) && isSafeProfileUpdate();
+      allow delete: if false;
+
+      match /cart/{itemId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /addresses/{addressId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /wishlist/{productId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /orders/{orderId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow write: if false;
+      }
+
+      match /counter_events/{eventId} {
+        allow read, write: if false;
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

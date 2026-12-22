@@ -17,11 +17,12 @@ import com.rameswaram.dryfish.data.repository.RazorpayEvent
 import com.rameswaram.dryfish.data.repository.RazorpayPaymentBus
 import com.rameswaram.dryfish.ui.theme.RameswaramTheme
 import com.rameswaram.dryfish.utils.Constants
-import com.razorpay.PaymentResultListener
+import com.razorpay.PaymentData
+import com.razorpay.PaymentResultWithDataListener
 import org.koin.java.KoinJavaComponent.get
 import java.util.Locale
 
-class MainActivity : ComponentActivity(), PaymentResultListener {
+class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
 
     override fun attachBaseContext(newBase: Context) {
         val prefs = newBase.getSharedPreferences(Constants.PREFS_NAME, Context.MODE_PRIVATE)
@@ -54,16 +55,22 @@ class MainActivity : ComponentActivity(), PaymentResultListener {
         }
     }
 
-    override fun onPaymentSuccess(razorpayPaymentId: String?) {
-        RazorpayPaymentBus.emit(RazorpayEvent.Success(
-            paymentId = razorpayPaymentId ?: ""
-        ))
+    override fun onPaymentSuccess(razorpayPaymentId: String?, paymentData: PaymentData?) {
+        RazorpayPaymentBus.emit(
+            RazorpayEvent.Success(
+                paymentId = razorpayPaymentId ?: "",
+                razorpayOrderId = paymentData?.orderId ?: "",
+                signature = paymentData?.signature ?: ""
+            )
+        )
     }
 
-    override fun onPaymentError(code: Int, response: String?) {
-        RazorpayPaymentBus.emit(RazorpayEvent.Error(
-            code = code,
-            response = response ?: "Unknown error"
-        ))
+    override fun onPaymentError(code: Int, response: String?, paymentData: PaymentData?) {
+        RazorpayPaymentBus.emit(
+            RazorpayEvent.Error(
+                code = code,
+                response = response ?: "Unknown error"
+            )
+        )
     }
 }

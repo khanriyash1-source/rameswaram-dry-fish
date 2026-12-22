@@ -365,8 +365,7 @@ private fun MainAppContent(
                         onNavigateToUsers = { navController.navigate(NavRoutes.ADMIN_USERS) },
                         onLogout = {
                             authRepository.logout()
-                        },
-                        onResetData = { adminViewModel.resetAllData() }
+                        }
                     )
                 }
 

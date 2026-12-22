@@ -752,16 +752,17 @@ private fun ExpandableDescription(
     if (text.isNotBlank()) {
         Column {
             Text(
-                text = "Description",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold
+                text = "Product Description",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
             )
             
             Spacer(modifier = Modifier.height(8.dp))
             
             Text(
                 text = text,
-                fontSize = 14.sp,
+                fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = if (isExpanded) Int.MAX_VALUE else 3,
                 overflow = if (isExpanded) TextOverflow.Clip else TextOverflow.Ellipsis
@@ -775,8 +776,29 @@ private fun ExpandableDescription(
                     Text(
                         text = if (isExpanded) "Show Less" else "Read More",
                         color = OceanBlue,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp
                     )
+                }
+            }
+            // Same 4 bullets as website — keeps web & Android identical
+            Spacer(modifier = Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    "100% Natural & Sun-dried",
+                    "Rich in Protein & Calcium",
+                    "No Artificial Preservatives",
+                    "Hygienically Processed & Packed"
+                ).forEach { bullet ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier.size(16.dp).background(OceanBlue, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                        }
+                        Text(text = bullet, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                    }
                 }
             }
         }

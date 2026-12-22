@@ -1,0 +1,15 @@
+{
+  "name": "Rameswaram Dry Fish - Premium Sun-Dried Fish",
+  "short_name": "Rameswaram Dry Fish",
+  "description": "Premium sun-dried fish from Rameswaram. Nethili Karuvadu and more. 100% natural.",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ],
+  "theme_color": "#30247f",
+  "background_color": "#ffffff",
+  "display": "standalone",
+  "start_url": "/",
+  "scope": "/"
+}

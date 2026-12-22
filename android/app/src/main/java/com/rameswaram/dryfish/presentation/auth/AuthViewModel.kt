@@ -42,22 +42,28 @@ class AuthViewModel(
     ) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-
-            when (val result = authRepository.signInWithGoogle(idToken, googleUserId, displayName, email, photoUrl)) {
-                is Resource.Success -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        isLoggedIn = true,
-                        user = result.data
-                    )
+            try {
+                when (val result = authRepository.signInWithGoogle(idToken, googleUserId, displayName, email, photoUrl)) {
+                    is Resource.Success -> {
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            isLoggedIn = true,
+                            user = result.data
+                        )
+                    }
+                    is Resource.Error -> {
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            error = result.message
+                        )
+                    }
+                    is Resource.Loading -> {}
                 }
-                is Resource.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = result.message
-                    )
-                }
-                is Resource.Loading -> {}
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    error = "Login failed: ${e.localizedMessage ?: "Unexpected error"}"
+                )
             }
         }
     }

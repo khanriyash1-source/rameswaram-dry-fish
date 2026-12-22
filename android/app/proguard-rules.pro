@@ -35,6 +35,8 @@
 
 # Keep Compose
 -dontwarn androidx.compose.**
+-keep class androidx.compose.** { *; }
+-keepattributes *Annotation*, SourceFile, LineNumberTable
 
 # Keep Coil
 -dontwarn coil.**
@@ -50,3 +52,5 @@
 
 # Keep utils (Resource sealed class used in when branches)
 -keep class com.rameswaram.dryfish.utils.** { *; }
+-keep class com.rameswaram.dryfish.utils.Resource { *; }
+-keep class com.rameswaram.dryfish.utils.Resource$* { *; }

@@ -1,13 +1,16 @@
 package com.rameswaram.dryfish.data.firebase
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
-import androidx.core.content.ContextCompat
 
 class FCMService : FirebaseMessagingService() {
 
@@ -38,6 +41,8 @@ class FCMService : FirebaseMessagingService() {
     }
 
     private fun showNotification(title: String, body: String) {
+        if (!canPostNotifications()) return
+
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
@@ -46,10 +51,31 @@ class FCMService : FirebaseMessagingService() {
             .setAutoCancel(true)
             .build()
 
-        NotificationManagerCompat.from(this).notify(System.currentTimeMillis().toInt(), notification)
+        try {
+            NotificationManagerCompat.from(this)
+                .notify(System.currentTimeMillis().toInt(), notification)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Notification permission unavailable; skipping notification", e)
+        }
+    }
+
+    private fun canPostNotifications(): Boolean {
+        val hasPostNotificationsPermission =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+
+        return NotificationPermissionPolicy.canPostNotification(
+            sdkInt = Build.VERSION.SDK_INT,
+            hasPostNotificationsPermission = hasPostNotificationsPermission,
+            notificationsEnabled = NotificationManagerCompat.from(this).areNotificationsEnabled()
+        )
     }
 
     companion object {
         private const val CHANNEL_ID = "orders"
+        private const val TAG = "FCMService"
     }
 }

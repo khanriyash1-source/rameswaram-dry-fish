@@ -583,7 +583,9 @@ private fun ModernCartBottomBar(
         shadowElevation = 8.dp,
         tonalElevation = 2.dp,
         color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
     ) {
         Column(
             modifier = Modifier.padding(20.dp)

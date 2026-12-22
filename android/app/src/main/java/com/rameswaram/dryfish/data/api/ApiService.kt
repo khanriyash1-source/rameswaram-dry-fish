@@ -1,10 +1,21 @@
 package com.rameswaram.dryfish.data.api
 
 import com.rameswaram.dryfish.domain.model.*
-import com.rameswaram.dryfish.domain.model.PaymentVerificationRequest
-import com.rameswaram.dryfish.domain.model.RazorpayOrderResponse
+import okhttp3.MultipartBody
 import retrofit2.Response
 import retrofit2.http.*
+
+data class UploadData(
+    val url: String = "",
+    val publicId: String? = null
+)
+
+data class UploadResponse(
+    val success: Boolean = false,
+    val data: UploadData? = null,
+    val code: String? = null,
+    val message: String? = null
+)
 
 interface ApiService {
 
@@ -46,26 +57,17 @@ interface ApiService {
     @DELETE("cart/{id}")
     suspend fun removeFromCart(@Path("id") id: String): Response<ApiResponse<Unit>>
 
-    @POST("orders")
-    suspend fun createOrder(@Body order: Map<String, @JvmSuppressWildcards Any>): Response<ApiResponse<Order>>
-
-    @GET("orders")
-    suspend fun getOrders(@Query("userId") userId: String): Response<ApiResponse<List<Order>>>
-
-    @GET("orders/{id}")
-    suspend fun getOrderDetails(
-        @Path("id") id: String,
-        @Query("userId") userId: String
-    ): Response<ApiResponse<Order>>
-
     @POST("auth/login")
     suspend fun login(@Body body: Map<String, String>): Response<ApiResponse<User>>
 
     @POST("auth/register")
     suspend fun register(@Body body: Map<String, String>): Response<ApiResponse<User>>
 
-    @POST("auth/google")
-    suspend fun googleLogin(@Body body: Map<String, String>): Response<ApiResponse<User>>
+    @Multipart
+    @POST("upload")
+    suspend fun uploadImage(
+        @Part image: MultipartBody.Part
+    ): Response<UploadResponse>
 
     @GET("wishlist")
     suspend fun getWishlist(): Response<ApiResponse<List<WishlistItem>>>
@@ -91,10 +93,34 @@ interface ApiService {
     @DELETE("addresses/{id}")
     suspend fun deleteAddress(@Path("id") id: String): Response<ApiResponse<Unit>>
 
-    // Razorpay
-    @POST("razorpay/create-order")
-    suspend fun createRazorpayOrder(@Body body: Map<String, @JvmSuppressWildcards Any>): Response<ApiResponse<RazorpayOrderResponse>>
+    @POST("checkout/create-payment")
+    suspend fun createCheckoutPayment(
+        @Body body: CheckoutStartRequest
+    ): Response<CheckoutEnvelope<PaymentInitResponse>>
 
-    @POST("razorpay/verify-payment")
-    suspend fun verifyPayment(@Body body: PaymentVerificationRequest): Response<ApiResponse<String>>
+    @POST("checkout/verify-payment")
+    suspend fun verifyCheckoutPayment(
+        @Body body: PaymentVerificationRequest
+    ): Response<CheckoutEnvelope<PaymentVerifiedData>>
+
+    @POST("checkout/create-cod-order")
+    suspend fun createCodOrder(
+        @Body body: CheckoutStartRequest
+    ): Response<CheckoutEnvelope<CodOrderData>>
+
+    @GET("checkout/{orderId}/status")
+    suspend fun getCheckoutStatus(
+        @Path("orderId") orderId: String
+    ): Response<CheckoutEnvelope<CheckoutOrderStatusData>>
+
+    @PATCH("checkout/admin/orders/{orderId}/status")
+    suspend fun updateAdminOrderStatus(
+        @Path("orderId") orderId: String,
+        @Body body: AdminOrderStatusRequest
+    ): Response<CheckoutEnvelope<AdminOrderStatusData>>
+
+    @POST("checkout/admin/orders/{orderId}/cod/collect")
+    suspend fun collectAdminCodPayment(
+        @Path("orderId") orderId: String
+    ): Response<CheckoutEnvelope<CodOrderData>>
 }

@@ -26,6 +26,7 @@ import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
 import com.rameswaram.dryfish.R
 import com.rameswaram.dryfish.utils.Constants
+import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
 
 @Composable
@@ -40,6 +41,13 @@ fun LoginScreen(
         if (uiState.isLoggedIn) onLoginSuccess()
     }
 
+    LaunchedEffect(uiState.isLoading) {
+        if (uiState.isLoading) {
+            delay(15000)
+            viewModel.setError("Login timed out. Please try again.")
+        }
+    }
+
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -47,21 +55,27 @@ fun LoginScreen(
             val task = GoogleSignIn.getSignedInAccountFromIntent(result.data)
             try {
                 val account = task.getResult(ApiException::class.java)
-                account?.let { acct ->
-                    acct.idToken?.let { token ->
+                if (account != null) {
+                    val token = account.idToken
+                    if (token != null) {
                         viewModel.handleGoogleSignInResult(
                             idToken = token,
-                            googleUserId = acct.id,
-                            displayName = acct.displayName,
-                            email = acct.email,
-                            photoUrl = acct.photoUrl?.toString()
+                            googleUserId = account.id,
+                            displayName = account.displayName,
+                            email = account.email,
+                            photoUrl = account.photoUrl?.toString()
+                        )
+                    } else {
+                        viewModel.setError(
+                            "Google Sign-In failed. The app's signing certificate is not registered. " +
+                            "Please reinstall from Play Store or contact support."
                         )
                     }
                 }
             } catch (e: ApiException) {
                 val msg = when (e.statusCode) {
-                    12501 -> "Sign-in cancelled"
-                    12500 -> "Sign-in failed. Check that a Google account is added in Settings > Accounts"
+                    12501 -> "Sign-in cancelled. Please try again."
+                    12500 -> "Sign-in failed (12500). This is usually a Play Store signing certificate issue. Try reinstalling."
                     else -> "Google Sign-In error: ${e.localizedMessage ?: "Unknown error (${e.statusCode})"}"
                 }
                 viewModel.setError(msg)
@@ -126,13 +140,13 @@ fun LoginScreen(
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 24.dp, vertical = 16.dp),
                 shape = RoundedCornerShape(6.dp),
-                color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.15f)
+                color = androidx.compose.ui.graphics.Color(0xCC000000)
             ) {
                 Text(
                     text = uiState.error ?: "",
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     color = androidx.compose.ui.graphics.Color.White,
-                    fontSize = 13.sp
+                    fontSize = 14.sp
                 )
             }
         }

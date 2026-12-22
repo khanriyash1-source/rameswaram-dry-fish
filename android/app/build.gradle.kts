@@ -1,21 +1,29 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.kapt")
     id("com.google.gms.google-services")
     id("com.google.firebase.crashlytics")
 }
 
+val keystoreProperties = Properties()
+rootProject.file("key.properties").inputStream().use { keystoreProperties.load(it) }
+
+
 android {
     namespace = "com.rameswaram.dryfish"
-    compileSdk = 35
+    compileSdk = 36
+    ndkVersion = "28.0.12916984"
 
     defaultConfig {
         applicationId = "com.rameswaram.dryfish"
         minSdk = 24
-        targetSdk = 35
-        versionCode = 7
-        versionName = "1.0.0"
+        targetSdk = 36
+        versionCode = 20
+        versionName = "1.0.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -31,11 +39,10 @@ android {
             keyPassword = "android"
         }
         create("releaseSigning") {
-            storeFile = file("release/release.keystore")
-            storePassword = "qbBLOLaw7MIkYdwZ"
-            keyAlias = "release"
-            keyPassword = "qbBLOLaw7MIkYdwZ"
-        }
+            storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+            storePassword = keystoreProperties.getProperty("storePassword")
+            keyAlias = keystoreProperties.getProperty("keyAlias")
+            keyPassword = keystoreProperties.getProperty("keyPassword")}
     }
 
     buildTypes {
@@ -47,6 +54,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            ndk {
+                debugSymbolLevel = "FULL"
+            }
         }
         debug {
             isMinifyEnabled = false
@@ -74,11 +84,11 @@ android {
         buildConfig = true
     }
 
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.14"
-    }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -89,6 +99,7 @@ dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
     implementation(composeBom)
     androidTestImplementation(composeBom)
+    testImplementation("junit:junit:4.13.2")
 
     // Core
     implementation("androidx.core:core-ktx:1.13.1")
@@ -117,9 +128,9 @@ dependencies {
     implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
 
     // Room
-    implementation("androidx.room:room-runtime:2.6.1")
-    implementation("androidx.room:room-ktx:2.6.1")
-    kapt("androidx.room:room-compiler:2.6.1")
+    implementation("androidx.room:room-runtime:2.8.5")
+    implementation("androidx.room:room-ktx:2.8.5")
+    kapt("androidx.room:room-compiler:2.8.5")
 
     // Firebase
     implementation(platform("com.google.firebase:firebase-bom:33.0.0"))
@@ -136,7 +147,7 @@ dependencies {
     // Coil
     implementation("io.coil-kt:coil-compose:2.5.0")
 
-    // Razorpay
+    // Razorpay - keep 1.6.41 (latest on Maven Central); 16KB compliance via NDK 28 + useLegacyPackaging false
     implementation("com.razorpay:checkout:1.6.41")
 
     // Accompanist
@@ -157,6 +168,6 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.0.0")
 
     // Debug
-    debugImplementation("androidx.compose.ui:ui-tooling")
+    // debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

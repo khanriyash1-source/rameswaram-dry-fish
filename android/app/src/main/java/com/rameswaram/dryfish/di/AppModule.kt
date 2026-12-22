@@ -24,12 +24,12 @@ val appModule = module {
 
     single { LocalProductDataSource(androidContext()) }
     single { FirestoreRepository(get()) }
-    single { AuthRepository(androidContext(), get(), get(), get()) }
+    single { AuthRepository(androidContext(), get(), get()) }
     single { ProductRepository(get(), get()) }
     single { CartRepository(get(), get(), get()) }
     single { OrderRepository(get(), get(), get()) }
     single { WishlistRepository(get(), get()) }
-    single { AdminRepository(get(), androidContext()) }
+    single { AdminRepository(get(), androidContext(), get(), get()) }
 
     viewModel { AdminViewModel(get()) }
     viewModel { AuthViewModel(get()) }

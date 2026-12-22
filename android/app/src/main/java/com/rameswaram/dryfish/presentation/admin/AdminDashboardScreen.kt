@@ -25,34 +25,12 @@ fun AdminDashboardScreen(
     onNavigateToProducts: () -> Unit,
     onNavigateToOrders: () -> Unit,
     onNavigateToUsers: () -> Unit,
-    onLogout: () -> Unit,
-    onResetData: () -> Unit
+    onLogout: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    var showResetConfirm by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.loadDashboard()
-    }
-
-    if (showResetConfirm) {
-        AlertDialog(
-            onDismissRequest = { showResetConfirm = false },
-            title = { Text("Reset All Data?") },
-            text = { Text("This will delete all orders and cart data from Firestore. Products and user accounts will not be affected. This cannot be undone.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showResetConfirm = false
-                        onResetData()
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFC62828))
-                ) { Text("Reset Everything") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetConfirm = false }) { Text("Cancel") }
-            }
-        )
     }
 
     Scaffold(
@@ -64,19 +42,6 @@ fun AdminDashboardScreen(
                     titleContentColor = MaterialTheme.colorScheme.onPrimary
                 ),
                 actions = {
-                    TextButton(onClick = { showResetConfirm = true }) {
-                        Icon(
-                            Icons.Default.DeleteSweep,
-                            contentDescription = "Reset Data",
-                            tint = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(Modifier.width(2.dp))
-                        Text(
-                            "Reset",
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            fontSize = 12.sp
-                        )
-                    }
                     TextButton(onClick = onLogout) {
                         Icon(
                             Icons.Default.Logout,
@@ -154,21 +119,6 @@ fun AdminDashboardScreen(
                         Icon(Icons.Default.People, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text("View Users")
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-                    HorizontalDivider()
-                    Spacer(Modifier.height(8.dp))
-                    Text("Danger Zone", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFFC62828))
-
-                    OutlinedButton(
-                        onClick = { showResetConfirm = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFC62828))
-                    ) {
-                        Icon(Icons.Default.DeleteSweep, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Reset All Orders & Cart Data")
                     }
                 }
 

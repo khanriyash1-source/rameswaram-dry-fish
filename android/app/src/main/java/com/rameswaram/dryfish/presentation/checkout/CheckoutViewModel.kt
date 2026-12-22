@@ -3,6 +3,7 @@ package com.rameswaram.dryfish.presentation.checkout
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.rameswaram.dryfish.data.api.CheckoutResult
 import com.rameswaram.dryfish.data.repository.AuthRepository
 import com.rameswaram.dryfish.data.repository.CartRepository
 import com.rameswaram.dryfish.data.repository.FirestoreRepository
@@ -11,24 +12,24 @@ import com.rameswaram.dryfish.data.repository.RazorpayEvent
 import com.rameswaram.dryfish.data.repository.RazorpayPaymentBus
 import com.rameswaram.dryfish.domain.model.Address
 import com.rameswaram.dryfish.domain.model.CartItem
+import com.rameswaram.dryfish.domain.model.CheckoutDraft
+import com.rameswaram.dryfish.domain.model.CheckoutDraftAddress
+import com.rameswaram.dryfish.domain.model.CheckoutDraftItem
 import com.rameswaram.dryfish.domain.model.Order
-import com.rameswaram.dryfish.domain.model.OrderItem
-import com.rameswaram.dryfish.domain.model.OrderStatus
-import com.rameswaram.dryfish.domain.model.OrderTimeline
 import com.rameswaram.dryfish.domain.model.PaymentMethod
 import com.rameswaram.dryfish.domain.model.PaymentVerificationRequest
 import com.rameswaram.dryfish.domain.model.RazorpayOrderResponse
 import com.rameswaram.dryfish.utils.Constants
 import com.rameswaram.dryfish.utils.Resource
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
-import java.text.SimpleDateFormat
-import java.util.*
+import java.util.UUID
 
 data class CheckoutUiState(
     val isLoading: Boolean = false,
@@ -43,14 +44,22 @@ data class CheckoutUiState(
     val orderPlaced: Order? = null,
     val showAddAddressSheet: Boolean = false,
     val showPaymentDialog: Boolean = false,
-    val pendingBackendOrder: Order? = null,
+    val pendingBackendOrderId: String? = null,
     val pendingRazorpayOrder: RazorpayOrderResponse? = null,
+    val pendingAmount: Double? = null,
     val error: String? = null,
+    val errorCode: String? = null,
+    val updateUrl: String? = null,
     val paymentStep: String = ""
 ) {
     val total: Double get() = subtotal + deliveryCharge - discount
     val isFreeDelivery: Boolean get() = subtotal >= Constants.FREE_DELIVERY_MIN
 }
+
+private data class AttemptReservation(
+    val orderId: String,
+    val recovering: Boolean
+)
 
 class CheckoutViewModel(
     private val cartRepository: CartRepository,
@@ -62,6 +71,21 @@ class CheckoutViewModel(
     private val _uiState = MutableStateFlow(CheckoutUiState())
     val uiState: StateFlow<CheckoutUiState> = _uiState.asStateFlow()
 
+    private var paymentJob: Job? = null
+    private var attemptOrderId: String? = null
+    private var attemptKey: String? = null
+    private var lastVerificationRequest: PaymentVerificationRequest? = null
+
+    private val terminalAttemptCodes = setOf(
+        "INTENT_FAILED",
+        "INTENT_STATE_INVALID",
+        "ORDER_NOT_FOUND",
+        "ORDER_ID_CONFLICT",
+        "PAYMENT_METHOD_CONFLICT",
+        "PAYMENT_FAILED",
+        "PAYMENT_RECONCILIATION"
+    )
+
     init {
         loadCheckoutData()
     }
@@ -70,8 +94,7 @@ class CheckoutViewModel(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true)
 
-            // Load cart items (first emission only, then proceed)
-            val items = cartRepository.getCartItems().first()
+            val items = cartRepository.getCartItems().firstOrNull() ?: emptyList()
             val total = items.sumOf { it.subtotal }
             _uiState.value = _uiState.value.copy(
                 cartItems = items,
@@ -79,7 +102,6 @@ class CheckoutViewModel(
                 deliveryCharge = if (total >= Constants.FREE_DELIVERY_MIN) 0.0 else Constants.DELIVERY_CHARGE,
             )
 
-            // Load saved addresses from Firestore
             val uid = authRepository.getSavedUid()
             if (uid != null) {
                 when (val result = firestoreRepository.loadAddresses(uid)) {
@@ -144,95 +166,343 @@ class CheckoutViewModel(
         }
     }
 
-    private var paymentJob: Job? = null
+    private fun buildDraft(state: CheckoutUiState, address: Address): CheckoutDraft? {
+        if (state.cartItems.isEmpty()) return null
+        return CheckoutDraft(
+            paymentMethod = state.selectedPaymentMethod.name,
+            currency = "INR",
+            items = state.cartItems.map { cartItem ->
+                CheckoutDraftItem(
+                    productId = cartItem.productId,
+                    skuId = cartItem.selectedSkuId,
+                    quantity = cartItem.quantity
+                )
+            },
+            shippingAddress = CheckoutDraftAddress(
+                name = address.name,
+                phone = address.phone,
+                street = address.street,
+                city = address.city,
+                state = address.state,
+                pincode = address.pincode
+            ),
+            notes = ""
+        )
+    }
 
-    // Step 1: Slide to pay — builds local order and shows payment dialog
+    private fun attemptKeyFor(
+        draft: CheckoutDraft,
+        address: Address,
+        orderItems: List<CartItem>
+    ): String {
+        val itemsKey = orderItems
+            .map { "${it.productId}:${it.selectedSkuId}:${it.quantity}" }
+            .sorted()
+            .joinToString("|")
+        return listOf(
+            draft.paymentMethod,
+            address.id,
+            address.name,
+            address.phone,
+            address.street,
+            address.city,
+            address.state,
+            address.pincode,
+            itemsKey
+        ).joinToString("~")
+    }
+
+    private fun reserveOrderId(draft: CheckoutDraft, address: Address, state: CheckoutUiState): AttemptReservation {
+        val key = attemptKeyFor(draft, address, state.cartItems)
+        val storedOrderId = authRepository.getCheckoutAttempt(key)
+        if (attemptOrderId == null || attemptKey != key) {
+            attemptOrderId = storedOrderId ?: UUID.randomUUID().toString()
+            attemptKey = key
+            lastVerificationRequest = null
+            authRepository.saveCheckoutAttempt(key, attemptOrderId!!)
+            return AttemptReservation(attemptOrderId!!, recovering = storedOrderId != null)
+        }
+        authRepository.saveCheckoutAttempt(key, attemptOrderId!!)
+        return AttemptReservation(attemptOrderId!!, recovering = true)
+    }
+
+    private fun clearAttempt() {
+        attemptOrderId = null
+        attemptKey = null
+        lastVerificationRequest = null
+        authRepository.clearCheckoutAttempt()
+    }
+
+    private fun orderReference(message: String, orderId: String?): String {
+        if (orderId.isNullOrBlank() || message.contains(orderId)) return message
+        return "$message Order reference: $orderId"
+    }
+
+    private fun showError(
+        message: String,
+        orderId: String? = null,
+        clearAttempt: Boolean = false,
+        code: String? = null,
+        updateUrl: String? = null
+    ) {
+        if (clearAttempt) clearAttempt()
+        _uiState.value = _uiState.value.copy(
+            isPlacingOrder = false,
+            paymentStep = "",
+            showPaymentDialog = false,
+            pendingBackendOrderId = null,
+            pendingRazorpayOrder = null,
+            pendingAmount = null,
+            error = orderReference(message, orderId),
+            errorCode = code,
+            updateUrl = updateUrl
+        )
+    }
+
+    private suspend fun delayForRetry(retryAfterMs: Long) {
+        kotlinx.coroutines.delay(retryAfterMs.coerceIn(500L, 5_000L))
+    }
+
     fun placeOrder() {
         val state = _uiState.value
+        if (state.isPlacingOrder) return
         val address = state.selectedAddress ?: run {
-            _uiState.value = _uiState.value.copy(error = "Please select a shipping address")
+            _uiState.value = state.copy(error = "Please select a shipping address", errorCode = null, updateUrl = null)
             return
         }
+        val draft = buildDraft(state, address) ?: run {
+            _uiState.value = state.copy(error = "Your cart is empty", errorCode = null, updateUrl = null)
+            return
+        }
+        val reservation = reserveOrderId(draft, address, state)
+        val orderId = reservation.orderId
 
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isPlacingOrder = true, error = null, paymentStep = "Creating order...")
+            _uiState.value = _uiState.value.copy(
+                isPlacingOrder = true,
+                error = null,
+                errorCode = null,
+                updateUrl = null,
+                showPaymentDialog = false,
+                pendingBackendOrderId = null,
+                pendingRazorpayOrder = null,
+                pendingAmount = null,
+                paymentStep = if (draft.paymentMethod == "COD") "Creating order..." else "Creating payment order..."
+            )
 
-            val uid = authRepository.getSavedUid() ?: run {
-                _uiState.value = _uiState.value.copy(isPlacingOrder = false, error = "Not logged in")
+            if (draft.paymentMethod == "COD") {
+                placeCodOrder(orderId, draft)
                 return@launch
             }
 
-            val orderItems = state.cartItems.map { cartItem ->
-                OrderItem(
-                    productId = cartItem.productId,
-                    productName = cartItem.productName,
-                    productImage = cartItem.productImage,
-                    weight = cartItem.weight,
-                    quantity = cartItem.quantity,
-                    price = cartItem.price
-                )
-            }
-
-            val now = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
-                timeZone = TimeZone.getTimeZone("UTC")
-            }.format(Date())
-
-            val localOrder = Order(
-                id = "local_${System.currentTimeMillis()}",
-                userId = uid,
-                orderNumber = "",
-                items = orderItems,
-                status = OrderStatus.PENDING,
-                timeline = listOf(OrderTimeline(OrderStatus.PENDING, now, "Order placed successfully")),
-                shippingAddress = address,
-                paymentMethod = state.selectedPaymentMethod,
-                paymentStatus = "PENDING",
-                subtotal = state.subtotal,
-                deliveryCharge = state.deliveryCharge,
-                discount = state.discount,
-                total = state.total,
-                couponApplied = null,
-                notes = null,
-                createdAt = now,
-                updatedAt = now,
-                estimatedDelivery = null
-            )
-
-            _uiState.value = _uiState.value.copy(paymentStep = "Initiating payment...")
-            val totalPaise = state.total.toLong()
-
-            when (val razorpayResult = orderRepository.createRazorpayOrder(totalPaise)) {
-                is Resource.Success -> {
-                    val razorpayOrder = razorpayResult.data
-                    _uiState.value = _uiState.value.copy(
-                        isPlacingOrder = false,
-                        showPaymentDialog = true,
-                        pendingBackendOrder = localOrder,
-                        pendingRazorpayOrder = razorpayOrder,
-                        paymentStep = ""
-                    )
-                }
-                is Resource.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isPlacingOrder = false,
-                        paymentStep = "",
-                        error = razorpayResult.message
-                    )
-                }
-                is Resource.Loading -> {}
+            val existingVerification = lastVerificationRequest
+            if (existingVerification != null && existingVerification.orderId == orderId) {
+                _uiState.value = _uiState.value.copy(paymentStep = "Verifying payment...")
+                verifyAndFinalize(orderId, existingVerification)
+            } else {
+                if (reservation.recovering && !recoverExistingAttempt(orderId)) return@launch
+                initializeRazorpayPayment(orderId, draft)
             }
         }
     }
 
-    // Step 2: User taps "Pay" — opens Razorpay SDK and waits for result
+    private suspend fun recoverExistingAttempt(orderId: String): Boolean {
+        return when (val result = orderRepository.getCheckoutStatus(orderId)) {
+            is CheckoutResult.Success -> {
+                val status = result.data
+                when (status.state) {
+                    "FINALIZED" -> {
+                        val order = status.order ?: fetchFinalizedOrder(orderId)
+                        if (order != null) {
+                            finishPlacedOrder(orderId, order)
+                        } else {
+                            showError(
+                                "Payment was already verified. Please check your orders in a moment.",
+                                orderId = orderId
+                            )
+                        }
+                        false
+                    }
+                    "PAYMENT_CAPTURED", "PAYMENT_AUTHORIZED" -> {
+                        showError(
+                            "Your payment is still being confirmed. Please wait a moment and try again; do not pay again.",
+                            orderId = orderId,
+                            code = "PAYMENT_VERIFICATION_PENDING"
+                        )
+                        false
+                    }
+                    "FAILED" -> {
+                        showError(
+                            if (status.reason == "UNPAID_GRACE_EXPIRED") {
+                                "This payment was not completed in time."
+                            } else {
+                                "This payment could not be completed."
+                            },
+                            orderId = orderId,
+                            clearAttempt = true,
+                            code = "PAYMENT_FAILED"
+                        )
+                        false
+                    }
+                    "RECONCILIATION" -> {
+                        showError(
+                            "Payment verification needs manual review. Please contact support.",
+                            orderId = orderId,
+                            clearAttempt = true,
+                            code = "PAYMENT_RECONCILIATION"
+                        )
+                        false
+                    }
+                    else -> true
+                }
+            }
+            is CheckoutResult.Pending -> {
+                showError(result.message, orderId = orderId, code = result.code)
+                false
+            }
+            is CheckoutResult.Error -> {
+                if (result.code == "ORDER_NOT_FOUND") {
+                    clearAttempt()
+                    true
+                } else {
+                    showError(result.message, orderId = orderId, code = result.code, updateUrl = result.updateUrl)
+                    false
+                }
+            }
+        }
+    }
+
+    private suspend fun initializeRazorpayPayment(orderId: String, draft: CheckoutDraft) {
+        var attempt = 0
+        while (true) {
+            attempt++
+            when (val result = orderRepository.createCheckoutPayment(orderId, draft)) {
+                is CheckoutResult.Success -> {
+                    val data = result.data
+                    if (data.orderId != orderId) {
+                        clearAttempt()
+                        showError("Payment initialization returned an unexpected order reference.")
+                        return
+                    }
+                    if (data.state == "FINALIZED") {
+                        _uiState.value = _uiState.value.copy(paymentStep = "Confirming order...")
+                        val order = fetchFinalizedOrder(orderId)
+                        if (order != null) {
+                            finishPlacedOrder(orderId, order)
+                        } else {
+                            showError(
+                                "Payment was already verified. Please check your orders in a moment.",
+                                orderId = orderId
+                            )
+                        }
+                        return
+                    }
+                    val razorpayOrderId = data.razorpayOrderId
+                    val amount = data.amount
+                    val keyId = data.keyId
+                    if (razorpayOrderId.isNullOrBlank() || amount == null || amount <= 0 || keyId.isNullOrBlank()) {
+                        clearAttempt()
+                        showError("Payment initialization returned an incomplete response.")
+                        return
+                    }
+                    _uiState.value = _uiState.value.copy(
+                        isPlacingOrder = false,
+                        paymentStep = "",
+                        error = null,
+                        showPaymentDialog = true,
+                        pendingBackendOrderId = orderId,
+                        pendingRazorpayOrder = RazorpayOrderResponse(
+                            orderId = razorpayOrderId,
+                            amount = amount,
+                            currency = data.currency ?: "INR",
+                            keyId = keyId
+                        ),
+                        pendingAmount = amount.toDouble()
+                    )
+                    return
+                }
+                is CheckoutResult.Pending -> {
+                    if (attempt >= 3) {
+                        showError(
+                            result.message,
+                            orderId = orderId
+                        )
+                        return
+                    }
+                    _uiState.value = _uiState.value.copy(paymentStep = "Contacting payment gateway...")
+                    delayForRetry(result.retryAfterMs)
+                }
+                is CheckoutResult.Error -> {
+                    val shouldClear = result.code in terminalAttemptCodes
+                    showError(
+                        result.message,
+                        orderId = orderId,
+                        clearAttempt = shouldClear,
+                        code = result.code,
+                        updateUrl = result.updateUrl
+                    )
+                    return
+                }
+            }
+        }
+    }
+
+    private suspend fun placeCodOrder(orderId: String, draft: CheckoutDraft) {
+        var attempt = 0
+        while (true) {
+            attempt++
+            when (val result = orderRepository.createCodOrder(orderId, draft)) {
+                is CheckoutResult.Success -> {
+                    val data = result.data
+                    val order = data.order
+                    if (order != null && (data.state == "COD_PENDING" || data.state == "COD_COLLECTED")) {
+                        finishPlacedOrder(orderId, order)
+                    } else {
+                        val fetched = fetchOrder(orderId)
+                        if (fetched != null) {
+                            finishPlacedOrder(orderId, fetched)
+                        } else {
+                            showError(
+                                "Cash on Delivery order could not be confirmed.",
+                                orderId = orderId
+                            )
+                        }
+                    }
+                    return
+                }
+                is CheckoutResult.Pending -> {
+                    if (attempt >= 3) {
+                        showError(
+                            result.message,
+                            orderId = orderId
+                        )
+                        return
+                    }
+                    _uiState.value = _uiState.value.copy(paymentStep = "Creating order...")
+                    delayForRetry(result.retryAfterMs)
+                }
+                is CheckoutResult.Error -> {
+                    showError(
+                        result.message,
+                        orderId = orderId,
+                        clearAttempt = result.code in terminalAttemptCodes,
+                        code = result.code,
+                        updateUrl = result.updateUrl
+                    )
+                    return
+                }
+            }
+        }
+    }
+
     fun confirmPayment(): RazorpayOrderResponse? {
-        // Prevent double-payment: if a payment listener is already active, ignore
         if (paymentJob?.isActive == true) return null
 
         val state = _uiState.value
         val razorpayOrder = state.pendingRazorpayOrder ?: return null
+        val appOrderId = state.pendingBackendOrderId ?: return null
 
-        _uiState.value = _uiState.value.copy(
+        _uiState.value = state.copy(
             showPaymentDialog = false,
             isPlacingOrder = true,
             paymentStep = ""
@@ -242,145 +512,216 @@ class CheckoutViewModel(
         RazorpayPaymentBus.clear()
         paymentJob = viewModelScope.launch {
             val event = try {
-                withTimeout(30_000L) { RazorpayPaymentBus.events.first() }
+                withTimeout(300_000L) { RazorpayPaymentBus.events.firstOrNull() }
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                RazorpayEvent.Error(-1, "Payment timed out")
-            }
+                null
+            } ?: RazorpayEvent.Error(-1, "Payment timed out")
+
             when (event) {
-                is RazorpayEvent.Success -> onPaymentSuccess(
-                    orderId = razorpayOrder.orderId,
-                    paymentId = event.paymentId,
-                    backendOrder = state.pendingBackendOrder
-                )
-                is RazorpayEvent.Error -> onPaymentError(event)
+                is RazorpayEvent.Success -> {
+                    Log.d("DryFishCheckout", "onPaymentSuccess")
+                    if (event.paymentId.isBlank()) {
+                        showError(
+                            "Payment callback missing payment ID. Please try again.",
+                            orderId = appOrderId
+                        )
+                        return@launch
+                    }
+                    val gatewayOrderId = event.razorpayOrderId.ifBlank { razorpayOrder.orderId }
+                    if (event.signature.isBlank()) {
+                        lastVerificationRequest = null
+                        showError(
+                            "Payment signature is missing. Please contact support.",
+                            orderId = appOrderId
+                        )
+                        return@launch
+                    }
+                    val verificationRequest = PaymentVerificationRequest(
+                        orderId = appOrderId,
+                        razorpay_order_id = gatewayOrderId,
+                        razorpay_payment_id = event.paymentId,
+                        razorpay_signature = event.signature
+                    )
+                    lastVerificationRequest = verificationRequest
+                    _uiState.value = _uiState.value.copy(paymentStep = "Verifying payment...")
+                    verifyAndFinalize(appOrderId, verificationRequest)
+                }
+                is RazorpayEvent.Error -> {
+                    lastVerificationRequest = null
+                    onPaymentError(event, appOrderId)
+                }
             }
         }
 
         return razorpayOrder
     }
 
-    private fun onPaymentSuccess(orderId: String, paymentId: String, backendOrder: Order?) {
-        Log.d("DryFishCheckout", "onPaymentSuccess: orderId=$orderId paymentId=$paymentId")
-        if (paymentId.isBlank()) {
-            Log.e("DryFishCheckout", "onPaymentSuccess: EMPTY paymentId — rejecting")
-            _uiState.value = _uiState.value.copy(
-                isPlacingOrder = false,
-                paymentStep = "",
-                pendingBackendOrder = null,
-                pendingRazorpayOrder = null,
-                error = "Payment callback missing payment ID. Please try again."
-            )
-            return
-        }
-        viewModelScope.launch {
-            doVerifyAndFinalize(orderId, paymentId, backendOrder)
-        }
-    }
+    private suspend fun verifyAndFinalize(
+        orderId: String,
+        request: PaymentVerificationRequest
+    ) {
+        var lastMessage = "Payment verification is still pending."
 
-    private suspend fun doVerifyAndFinalize(orderId: String, paymentId: String, backendOrder: Order?) {
-        // Retry with delay — Razorpay UPI status can be 'pending' immediately after
-        // the UPI app shows a result. Wait up to 15 seconds for the status to settle.
-        var attempt = 0
-        val maxAttempts = 5
-        var verifiedPaymentId: String? = null
-
-        while (attempt < maxAttempts && verifiedPaymentId == null) {
-            attempt++
-            Log.d("DryFishCheckout", "verify attempt $attempt/$maxAttempts")
-            val verificationRequest = PaymentVerificationRequest(
-                razorpay_order_id = orderId,
-                razorpay_payment_id = paymentId,
-                razorpay_signature = ""
-            )
-
-            when (val result = orderRepository.verifyPayment(verificationRequest)) {
-                is Resource.Success -> {
-                    verifiedPaymentId = result.data
-                    Log.d("DryFishCheckout", "verifyPayment SUCCESS on attempt $attempt")
+        for (step in 1..6) {
+            Log.d("DryFishCheckout", "verify attempt $step/6")
+            when (val verifyResult = orderRepository.verifyCheckoutPayment(request)) {
+                is CheckoutResult.Success -> {
+                    val data = verifyResult.data
+                    if (data.state == "FINALIZED" && data.orderId == orderId) {
+                        val order = data.order ?: fetchOrder(orderId)
+                        if (order != null) {
+                            finishPlacedOrder(orderId, order)
+                        } else {
+                            showError(
+                                "Payment verified, but order details are not ready yet.",
+                                orderId = orderId
+                            )
+                        }
+                        return
+                    }
+                    lastMessage = "Payment verification is still pending."
                 }
-                is Resource.Error -> {
-                    if (result.message.contains("pending", ignoreCase = true)) {
-                        Log.d("DryFishCheckout", "verifyPayment pending — retrying in 3s")
-                        kotlinx.coroutines.delay(3000L)
-                    } else {
-                        Log.e("DryFishCheckout", "verifyPayment FAILED: ${result.message}")
-                        _uiState.value = _uiState.value.copy(
-                            isPlacingOrder = false,
-                            paymentStep = "",
-                            error = "Payment verification failed: ${result.message}"
+                is CheckoutResult.Pending -> {
+                    lastMessage = verifyResult.message
+                }
+                is CheckoutResult.Error -> {
+                    val shouldClearAttempt = verifyResult.code in terminalAttemptCodes
+                    if (!shouldClearAttempt) {
+                        lastVerificationRequest = null
+                    }
+                    showError(
+                        verifyResult.message,
+                        orderId = orderId,
+                        clearAttempt = shouldClearAttempt,
+                        code = verifyResult.code,
+                        updateUrl = verifyResult.updateUrl
+                    )
+                    return
+                }
+            }
+
+            when (val statusResult = orderRepository.getCheckoutStatus(orderId)) {
+                is CheckoutResult.Success -> {
+                    val status = statusResult.data
+                    when (status.state) {
+                        "FINALIZED" -> {
+                            val order = status.order ?: fetchFinalizedOrder(orderId)
+                            if (order != null) {
+                                finishPlacedOrder(orderId, order)
+                            } else {
+                                showError(
+                                    "Payment verified, but order details are not ready yet.",
+                                    orderId = orderId
+                                )
+                            }
+                            return
+                        }
+                        "FAILED" -> {
+                            val message = if (status.reason == "UNPAID_GRACE_EXPIRED") {
+                                "This payment was not completed in time."
+                            } else {
+                                "This payment could not be completed."
+                            }
+                            showError(message, orderId = orderId, clearAttempt = true)
+                            return
+                        }
+                        "RECONCILIATION" -> {
+                            showError(
+                                "Payment verification needs manual review. Please contact support.",
+                                orderId = orderId,
+                                clearAttempt = true
+                            )
+                            return
+                        }
+                        "PAYMENT_CAPTURED", "PAYMENT_AUTHORIZED" -> {
+                            lastMessage = "Payment is awaiting confirmation."
+                            if (step == 6) {
+                                delayForRetry(status.retryAfterMs ?: 1_500L)
+                            }
+                        }
+                        else -> {
+                            lastMessage = if (status.state == "PENDING") {
+                                "Payment confirmation is still pending."
+                            } else {
+                                "Payment verification is still pending."
+                            }
+                            delayForRetry(status.retryAfterMs ?: 1_500L)
+                        }
+                    }
+                }
+                is CheckoutResult.Pending -> {
+                    lastMessage = statusResult.message
+                    delayForRetry(statusResult.retryAfterMs)
+                }
+                is CheckoutResult.Error -> {
+                    if (statusResult.code in terminalAttemptCodes) {
+                        showError(
+                            statusResult.message,
+                            orderId = orderId,
+                            clearAttempt = true,
+                            code = statusResult.code,
+                            updateUrl = statusResult.updateUrl
                         )
                         return
                     }
+                    lastMessage = statusResult.message
+                    delayForRetry(1_500L)
                 }
-                is Resource.Loading -> {}
             }
         }
 
-        if (verifiedPaymentId == null) {
-            _uiState.value = _uiState.value.copy(
-                isPlacingOrder = false,
-                paymentStep = "",
-                error = "Payment could not be verified after multiple attempts. Please try again."
-            )
-            return
-        }
-
-        val enrichedOrder = backendOrder?.copy(
-            items = uiState.value.cartItems.map { cartItem ->
-                OrderItem(
-                    productId = cartItem.productId,
-                    productName = cartItem.productName,
-                    productImage = cartItem.productImage,
-                    weight = cartItem.weight,
-                    quantity = cartItem.quantity,
-                    price = cartItem.price
-                )
-            },
-            shippingAddress = uiState.value.selectedAddress ?: backendOrder.shippingAddress,
-            paymentStatus = "PAID",
-            paymentId = verifiedPaymentId
+        showError(
+            "$lastMessage Please check your orders again in a moment.",
+            orderId = orderId
         )
+    }
 
-        if (enrichedOrder == null) {
-            _uiState.value = _uiState.value.copy(
-                isPlacingOrder = false,
-                paymentStep = "",
-                error = "Order data missing. Please try again."
+    private suspend fun fetchOrder(orderId: String): Order? {
+        repeat(2) { index ->
+            when (val result = orderRepository.getOrderDetails(orderId)) {
+                is Resource.Success -> return result.data
+                is Resource.Error -> {
+                    if (index == 0) delay(300L)
+                }
+                else -> {}
+            }
+        }
+        return null
+    }
+
+    private suspend fun fetchFinalizedOrder(orderId: String): Order? {
+        fetchOrder(orderId)?.let { return it }
+        return when (val status = orderRepository.getCheckoutStatus(orderId)) {
+            is CheckoutResult.Success -> if (status.data.state == "FINALIZED") status.data.order else null
+            else -> null
+        }
+    }
+
+    private suspend fun finishPlacedOrder(orderId: String, order: Order) {
+        when (val clearResult = cartRepository.clearCart()) {
+            is Resource.Error -> Log.w(
+                "DryFishCheckout",
+                "Order $orderId finalized, but cart clearing reported: ${clearResult.message}"
             )
-            return
+            else -> {}
         }
-
-        when (orderRepository.finalizeOrder(enrichedOrder)) {
-            is Resource.Success -> {
-                cartRepository.clearCart()
-                _uiState.value = _uiState.value.copy(
-                    isPlacingOrder = false,
-                    paymentStep = "",
-                    pendingBackendOrder = null,
-                    pendingRazorpayOrder = null,
-                    orderPlaced = enrichedOrder
-                )
-            }
-            is Resource.Error -> {
-                Log.e("DryFishCheckout", "finalizeOrder FAILED")
-                _uiState.value = _uiState.value.copy(
-                    isPlacingOrder = false,
-                    paymentStep = "",
-                    error = "Failed to save order. Please contact support."
-                )
-            }
-            is Resource.Loading -> {}
-        }
+        clearAttempt()
+        _uiState.value = _uiState.value.copy(
+            isPlacingOrder = false,
+            paymentStep = "",
+            showPaymentDialog = false,
+            pendingBackendOrderId = null,
+            pendingRazorpayOrder = null,
+            pendingAmount = null,
+            orderPlaced = order,
+            error = null,
+            errorCode = null,
+            updateUrl = null
+        )
     }
 
-    private fun onPaymentError(event: RazorpayEvent.Error) {
-        Log.e("DryFishCheckout", "onPaymentError: code=${event.code} response=${event.response}")
-        // NEVER try to recover from an error — Razorpay SDK callbacks are unreliable.
-        // If the payment was actually successful, Razorpay would have fired onPaymentSuccess.
-        showPaymentError(event)
-    }
-
-    private fun showPaymentError(event: RazorpayEvent.Error) {
+    private fun onPaymentError(event: RazorpayEvent.Error, orderId: String) {
+        Log.e("DryFishCheckout", "onPaymentError: code=${event.code}")
         val message = when (event.code) {
             0 -> "Network error. Please check your internet and try again."
             -1, 2 -> "Payment cancelled."
@@ -391,28 +732,26 @@ class CheckoutViewModel(
                 .replace("\"", "")
                 .take(120)
         }
-        _uiState.value = _uiState.value.copy(
-            isPlacingOrder = false,
-            paymentStep = "",
-            pendingBackendOrder = null,
-            pendingRazorpayOrder = null,
-            error = message
-        )
+        showError(message, orderId = orderId)
     }
 
     fun dismissPaymentDialog() {
         _uiState.value = _uiState.value.copy(
             showPaymentDialog = false,
-            pendingBackendOrder = null,
-            pendingRazorpayOrder = null
+            pendingBackendOrderId = null,
+            pendingRazorpayOrder = null,
+            pendingAmount = null
         )
     }
 
     fun clearError() {
         _uiState.value = _uiState.value.copy(
             error = null,
-            pendingBackendOrder = null,
-            pendingRazorpayOrder = null
+            errorCode = null,
+            updateUrl = null,
+            pendingBackendOrderId = null,
+            pendingRazorpayOrder = null,
+            pendingAmount = null
         )
     }
 

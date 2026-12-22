@@ -1,5 +1,7 @@
 package com.rameswaram.dryfish.presentation.checkout
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -33,8 +35,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rameswaram.dryfish.data.repository.RazorpayEvent
+import com.rameswaram.dryfish.data.repository.RazorpayPaymentBus
 import com.rameswaram.dryfish.domain.model.Address
 import com.rameswaram.dryfish.domain.model.CartItem
+import com.rameswaram.dryfish.domain.model.PaymentMethod
 import com.rameswaram.dryfish.domain.model.RazorpayOrderResponse
 import com.rameswaram.dryfish.presentation.common.LoadingScreen
 import com.rameswaram.dryfish.ui.theme.*
@@ -123,7 +128,7 @@ fun CheckoutScreen(
                             )
                         }
 
-                        // Payment Method - ONLINE ONLY
+                        // Payment Method
                         item {
                             PaymentSection(
                                 selectedMethod = uiState.selectedPaymentMethod,
@@ -166,7 +171,8 @@ fun CheckoutScreen(
                     // Fixed bottom section with Slide-to-Pay
                     if (uiState.selectedAddress != null) {
                         SlideToPaySection(
-                            total = uiState.total,
+                            total = uiState.pendingAmount ?: uiState.total,
+                            isCod = uiState.selectedPaymentMethod == PaymentMethod.COD,
                             isProcessing = uiState.isPlacingOrder,
                             paymentStep = uiState.paymentStep,
                             onSlideComplete = {
@@ -196,7 +202,7 @@ fun CheckoutScreen(
     // Payment Confirmation Dialog
     if (uiState.showPaymentDialog) {
         PaymentConfirmationDialog(
-            total = uiState.total,
+            total = uiState.pendingAmount ?: uiState.total,
             onConfirm = {
                 viewModel.confirmPayment()
             },
@@ -215,6 +221,11 @@ fun CheckoutScreen(
 
     // Error Dialog
     if (uiState.error != null) {
+        val isUpdateRequired = uiState.errorCode == "ANDROID_UPDATE_REQUIRED"
+        val isMaintenance = uiState.errorCode == "CHECKOUT_MAINTENANCE" ||
+            uiState.errorCode == "LEGACY_CHECKOUT_MAINTENANCE" ||
+            uiState.errorCode == "LEGACY_CHECKOUT_RETIRED"
+        val updateUrl = uiState.updateUrl
         AlertDialog(
             onDismissRequest = { viewModel.clearError() },
             shape = RoundedCornerShape(24.dp),
@@ -238,7 +249,12 @@ fun CheckoutScreen(
                     }
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "Payment Failed",
+                        text = when {
+                            isUpdateRequired -> "Update Required"
+                            isMaintenance -> "Checkout Unavailable"
+                            uiState.selectedPaymentMethod == PaymentMethod.COD -> "Order Not Placed"
+                            else -> "Payment Failed"
+                        },
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -255,14 +271,28 @@ fun CheckoutScreen(
             },
             confirmButton = {
                 Button(
-                    onClick = { viewModel.clearError() },
+                    onClick = {
+                        if (isUpdateRequired && !updateUrl.isNullOrBlank()) {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateUrl)))
+                            }
+                        }
+                        viewModel.clearError()
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = OceanBlue)
                 ) {
-                    Text("Try Again", fontWeight = FontWeight.Medium)
+                    Text(
+                        text = when {
+                            isUpdateRequired && !updateUrl.isNullOrBlank() -> "Update App"
+                            isUpdateRequired || isMaintenance -> "Close"
+                            else -> "Try Again"
+                        },
+                        fontWeight = FontWeight.Medium
+                    )
                 }
             }
         )
@@ -400,8 +430,8 @@ private fun AddressSection(
 
 @Composable
 private fun PaymentSection(
-    selectedMethod: com.rameswaram.dryfish.domain.model.PaymentMethod?,
-    onSelectMethod: (com.rameswaram.dryfish.domain.model.PaymentMethod) -> Unit
+    selectedMethod: PaymentMethod,
+    onSelectMethod: (PaymentMethod) -> Unit
 ) {
     Column {
         Text(
@@ -411,72 +441,115 @@ private fun PaymentSection(
             modifier = Modifier.padding(bottom = 12.dp)
         )
 
-        // Online Payment ONLY - No COD
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = SunsetOrange.copy(alpha = 0.08f)
-            ),
-            border = BorderStroke(1.dp, SunsetOrange.copy(alpha = 0.3f))
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .background(SunsetOrange.copy(alpha = 0.15f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Payment,
-                        contentDescription = null,
-                        tint = SunsetOrange,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
+        PaymentOptionCard(
+            selected = selectedMethod == PaymentMethod.RAZORPAY,
+            title = "Online Payment",
+            subtitle = "Credit/Debit Card, UPI, Net Banking",
+            badge = "SECURE",
+            icon = Icons.Default.Payment,
+            accent = SunsetOrange,
+            onClick = { onSelectMethod(PaymentMethod.RAZORPAY) }
+        )
 
-                Spacer(modifier = Modifier.width(16.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Online Payment",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Credit/Debit Card, UPI, Net Banking",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+        PaymentOptionCard(
+            selected = selectedMethod == PaymentMethod.COD,
+            title = "Cash on Delivery",
+            subtitle = "Pay when your order arrives",
+            badge = "COD",
+            icon = Icons.Default.LocalShipping,
+            accent = OceanBlue,
+            onClick = { onSelectMethod(PaymentMethod.COD) }
+        )
 
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = Seafoam.copy(alpha = 0.15f)
-                ) {
-                    Text(
-                        text = "SECURE",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Seafoam,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-        }
-
-        // Note about payment
         Text(
-            text = "💳 All payments are processed securely via Razorpay",
+            text = "Online payments are processed securely via Razorpay. COD payment is collected at delivery.",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 8.dp, start = 4.dp)
+            modifier = Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp)
         )
+    }
+}
+
+@Composable
+private fun PaymentOptionCard(
+    selected: Boolean,
+    title: String,
+    subtitle: String,
+    badge: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) accent.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+        ),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) accent.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .background(accent.copy(alpha = 0.15f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(16.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = accent.copy(alpha = 0.15f)
+            ) {
+                Text(
+                    text = badge,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accent,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            RadioButton(
+                selected = selected,
+                onClick = onClick
+            )
+        }
     }
 }
 
@@ -653,6 +726,7 @@ private fun SummaryRow(label: String, value: String, valueColor: Color = Materia
 @Composable
 private fun SlideToPaySection(
     total: Double,
+    isCod: Boolean,
     isProcessing: Boolean,
     paymentStep: String,
     onSlideComplete: () -> Unit
@@ -660,7 +734,11 @@ private fun SlideToPaySection(
     val haptic = LocalHapticFeedback.current
     var offsetX by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
-    
+
+    LaunchedEffect(isProcessing) {
+        if (isProcessing) offsetX = 0f
+    }
+
     val maxSlideWidth = 280.dp
     val thumbSize = 64.dp
     
@@ -693,7 +771,11 @@ private fun SlideToPaySection(
                 exit = fadeOut()
             ) {
                 Text(
-                    text = "Slide to Pay ${total.toRupees()}",
+                    text = if (isCod) {
+                        "Slide to Place COD Order (${total.toRupees()})"
+                    } else {
+                        "Slide to Pay ${total.toRupees()}"
+                    },
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -942,7 +1024,13 @@ private fun AddAddressBottomSheet(
 }
 
 private fun openRazorpayCheckout(context: android.content.Context, order: RazorpayOrderResponse) {
-    val activity = context as? androidx.activity.ComponentActivity ?: return
+    val activity = context as? androidx.activity.ComponentActivity
+    if (activity == null) {
+        RazorpayPaymentBus.emit(
+            RazorpayEvent.Error(-1, "Unable to open the payment window. Please try again.")
+        )
+        return
+    }
     try {
         val options = JSONObject().apply {
             put("amount", order.amount)
@@ -961,8 +1049,10 @@ private fun openRazorpayCheckout(context: android.content.Context, order: Razorp
         val checkout = Checkout()
         checkout.setKeyID(order.keyId)
         checkout.open(activity, options)
-    } catch (e: Exception) {
-        e.printStackTrace()
+    } catch (_: Exception) {
+        RazorpayPaymentBus.emit(
+            RazorpayEvent.Error(-1, "Unable to open the payment window. Please try again.")
+        )
     }
 }
 

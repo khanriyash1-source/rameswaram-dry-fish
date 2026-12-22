@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+@theme {
+  --breakpoint-sm: 500px;
+  --font-sans: var(--font-poppins), Poppins, sans-serif;
+  --font-heading: var(--font-inter), Inter, sans-serif;
+
+  --color-ocean: #0EA5C7;
+  --color-ocean-dark: #0B8CA8;
+  --color-ocean-light: #E0F7FA;
+  --color-teal: #00B4D8;
+  --color-teal-dark: #0097A7;
+  --color-navy: #2D2A6C;
+  --color-navy-dark: #23205A;
+  --color-navy-light: #3E3B8C;
+  --color-purple: #3F2A8D;
+  --color-purple-light: #614FB1;
+  --color-orange: #F97316;
+  --color-orange-dark: #D95F10;
+  --color-orange-light: #FFF3E0;
+  --color-page: #F5F5F5;
+  --color-surface: #FFFFFF;
+  --color-surface-variant: #ECEFF1;
+  --color-text-DEFAULT: #1C1B1F;
+  --color-text-light: #49454F;
+  --color-text-white: #FFFFFF;
+  --color-text-secondary: rgba(0, 0, 0, 0.54);
+  --color-text-disabled: rgba(0, 0, 0, 0.38);
+  --color-success: #4CAF50;
+  --color-error: #F44336;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: var(--font-poppins), Poppins, sans-serif;
+    color: var(--color-text-DEFAULT);
+    background-color: var(--color-page);
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-inter), Inter, sans-serif;
+  }
+}
+
+.kenburns {
+  animation: kenburns 12s ease-in-out infinite alternate;
+}
+
+@keyframes kenburns {
+  from {
+    transform: scale(1) translateX(-10px);
+  }
+  to {
+    transform: scale(1.1) translateX(10px);
+  }
+}

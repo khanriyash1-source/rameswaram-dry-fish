@@ -16,8 +16,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import coil.compose.AsyncImage
 import com.rameswaram.dryfish.domain.model.Order
 import com.rameswaram.dryfish.domain.model.OrderStatus
+import com.rameswaram.dryfish.domain.model.PaymentMethod
+import com.rameswaram.dryfish.domain.model.User
+import com.rameswaram.dryfish.utils.formatDate
 import com.rameswaram.dryfish.utils.toRupees
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -30,6 +37,7 @@ fun AdminOrdersScreen(
 
     LaunchedEffect(Unit) {
         viewModel.loadOrders()
+        viewModel.loadUsers() // Load users along with orders
     }
 
     var selectedFilter by remember { mutableStateOf<OrderStatus?>(null) }
@@ -113,6 +121,15 @@ fun AdminOrdersScreen(
                 )
             )
 
+            uiState.error?.let { error ->
+                Text(
+                    text = error,
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+            }
+
             if (uiState.isLoading && uiState.orders.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
@@ -141,8 +158,12 @@ fun AdminOrdersScreen(
                     items(searchedOrders, key = { it.id }) { order ->
                         OrderCard(
                             order = order,
+                            users = uiState.users,
                             onStatusChange = { status ->
                                 viewModel.updateOrderStatus(order.id, status)
+                            },
+                            onCollectCod = {
+                                viewModel.collectCodPayment(order.id)
                             }
                         )
                     }
@@ -155,10 +176,16 @@ fun AdminOrdersScreen(
 @Composable
 private fun OrderCard(
     order: Order,
-    onStatusChange: (OrderStatus) -> Unit
+    users: List<User>,
+    onStatusChange: (OrderStatus) -> Unit,
+    onCollectCod: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     var showStatusMenu by remember { mutableStateOf(false) }
+
+    val customerUser = remember(order.userId, users) {
+        users.find { it.id == order.userId }
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -173,6 +200,9 @@ private fun OrderCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(order.orderNumber, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    customerUser?.let { user ->
+                        Text("Customer: ${user.name}", fontSize = 13.sp, color = Color.Gray)
+                    }
                 }
                 OrderStatusChip(order.status)
             }
@@ -181,8 +211,21 @@ private fun OrderCard(
             Text("Total: ${order.total.toRupees()}", fontSize = 14.sp)
             val itemsText = if (order.items.isEmpty()) "Items data not available" else "Items: ${order.items.size}"
             Text(itemsText, fontSize = 13.sp, color = Color.Gray)
-            Text("Payment: ${order.paymentMethod.name}", fontSize = 13.sp, color = Color.Gray)
-            Text(order.createdAt, fontSize = 12.sp, color = Color.Gray)
+            Text("Payment: ${order.paymentMethod.displayName()} • ${order.paymentStatus}", fontSize = 13.sp, color = Color.Gray)
+            if (order.paymentMethod == PaymentMethod.COD) {
+                Text("COD Status: ${order.cod?.status ?: order.paymentStatus}", fontSize = 13.sp, color = Color.Gray)
+            }
+            Text("Ordered: ${order.createdAt.formatDate()}", fontSize = 12.sp, color = Color.Gray)
+
+            if (order.paymentMethod == PaymentMethod.COD && order.paymentStatus == "PENDING") {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onCollectCod,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Mark COD Payment Collected")
+                }
+            }
 
             Spacer(Modifier.height(8.dp))
 
@@ -192,7 +235,7 @@ private fun OrderCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(onClick = { expanded = !expanded }) {
-                    Text(if (expanded) "Hide Items" else "Show Items")
+                    Text(if (expanded) "Hide Details" else "Show Details")
                 }
 
                 Box {
@@ -205,7 +248,7 @@ private fun OrderCard(
                     ) {
                         OrderStatus.entries.forEach { status ->
                             DropdownMenuItem(
-                                text = { Text(status.name) },
+                                text = { Text(status.displayName()) },
                                 onClick = {
                                     onStatusChange(status)
                                     showStatusMenu = false
@@ -217,26 +260,116 @@ private fun OrderCard(
             }
 
             if (expanded) {
-                Text("Items", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                // Customer Details
+                Spacer(Modifier.height(12.dp))
+                Text("Customer Details", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 Spacer(Modifier.height(4.dp))
-                order.items.forEach { item ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("${item.productName} x${item.quantity}", fontSize = 13.sp)
-                        Text((item.price * item.quantity).toRupees(), fontSize = 13.sp)
+                Column {
+                    Text("Name: ${order.shippingAddress.name}", fontSize = 13.sp, color = Color.Gray)
+                    Text("Phone: ${order.shippingAddress.phone}", fontSize = 13.sp, color = Color.Gray)
+                    customerUser?.email?.let { email ->
+                        Text("Email: $email", fontSize = 13.sp, color = Color.Gray)
                     }
                 }
 
+                // Shipping Address
                 Spacer(Modifier.height(12.dp))
                 Text("Shipping Address", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 Spacer(Modifier.height(4.dp))
                 Text(order.shippingAddress.formattedForDisplay, fontSize = 13.sp, color = Color.Gray)
+
+                // Items
+                Spacer(Modifier.height(12.dp))
+                Text("Items", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Spacer(Modifier.height(4.dp))
+                order.items.forEach { item ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AsyncImage(
+                            model = item.productImage,
+                            contentDescription = null,
+                            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.productName, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "${item.weight} × ${item.quantity} @ ${item.price.toRupees()}/item",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            (item.price * item.quantity).toRupees(),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                // Order Summary (Financials & Details)
+                Spacer(Modifier.height(12.dp))
+                Text("Order Summary", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Spacer(Modifier.height(4.dp))
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Subtotal:", fontSize = 13.sp, color = Color.Gray)
+                        Text(order.subtotal.toRupees(), fontSize = 13.sp, color = Color.Gray)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Delivery Charge:", fontSize = 13.sp, color = Color.Gray)
+                        Text(order.deliveryCharge.toRupees(), fontSize = 13.sp, color = Color.Gray)
+                    }
+                    if (order.discount > 0) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Discount:", fontSize = 13.sp, color = Color.Gray)
+                            Text("- ${order.discount.toRupees()}", fontSize = 13.sp, color = Color.Gray)
+                        }
+                    }
+                    Divider(modifier = Modifier.padding(vertical = 4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Total:", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(order.total.toRupees(), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                    order.couponApplied?.let {
+                        Text("Coupon: $it", fontSize = 12.sp, color = Color.Green)
+                    }
+                    order.paymentId?.let {
+                        Text("Payment ID: $it", fontSize = 12.sp, color = Color.Gray)
+                    }
+                    order.cod?.let { cod ->
+                        Text("COD Status: ${cod.status}", fontSize = 12.sp, color = Color.Gray)
+                        cod.collectedAt?.let { collectedAt ->
+                            Text("COD Collected: ${collectedAt.formatDate()}", fontSize = 12.sp, color = Color.Gray)
+                        }
+                    }
+                    order.notes?.let {
+                        Text("Notes: $it", fontSize = 12.sp, color = Color.Gray)
+                    }
+                    order.estimatedDelivery?.let {
+                        Text("Estimated Delivery: ${it.formatDate()}", fontSize = 12.sp, color = Color.Gray)
+                    }
+                    Text("Last Updated: ${order.updatedAt.formatDate()}", fontSize = 12.sp, color = Color.Gray)
+                }
             }
         }
     }
 }
+
 
 @Composable
 private fun OrderStatusChip(status: OrderStatus) {

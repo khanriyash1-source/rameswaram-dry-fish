@@ -6,9 +6,3 @@ data class RazorpayOrderResponse(
     val currency: String,
     val keyId: String
 )
-
-data class PaymentVerificationRequest(
-    val razorpay_order_id: String,
-    val razorpay_payment_id: String,
-    val razorpay_signature: String
-)

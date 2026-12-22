@@ -3,9 +3,16 @@ package com.rameswaram.dryfish.data.repository
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.rameswaram.dryfish.data.api.ApiService
+import com.rameswaram.dryfish.data.api.CheckoutResult
+import com.rameswaram.dryfish.data.api.UploadResponse
+import com.rameswaram.dryfish.data.api.executeCheckoutCall
+import com.rameswaram.dryfish.domain.model.AdminOrderStatusRequest
 import com.rameswaram.dryfish.domain.model.Order
 import com.rameswaram.dryfish.domain.model.OrderStatus
 import com.rameswaram.dryfish.domain.model.Product
@@ -14,22 +21,81 @@ import com.rameswaram.dryfish.domain.model.User
 import com.rameswaram.dryfish.utils.Constants
 import com.rameswaram.dryfish.utils.Resource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlin.coroutines.resume
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
-import java.util.concurrent.TimeUnit
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 
 class AdminRepository(
     private val firestore: FirebaseFirestore,
-    private val context: Context
+    private val context: Context,
+    private val auth: FirebaseAuth,
+    private val apiService: ApiService
 ) {
     companion object {
         private const val TAG = "DryFishAdmin"
+        private const val AUTH_READY_TIMEOUT_MS = 10_000L
+        private const val MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024
+        private val ALLOWED_IMAGE_MIME_TYPES = setOf("image/jpeg", "image/png", "image/webp")
+    }
+
+    /**
+     * Cold-start guard: FirebaseAuth restores the persisted session
+     * asynchronously, so the first admin query can fire while
+     * request.auth is still null and fail with PERMISSION_DENIED.
+     * Returns immediately when already signed in (zero cost).
+     */
+    private suspend fun awaitAuthReady() {
+        if (auth.currentUser != null) return
+        try {
+            withTimeout(AUTH_READY_TIMEOUT_MS) {
+                suspendCancellableCoroutine<Unit> { cont ->
+                    lateinit var listener: FirebaseAuth.AuthStateListener
+                    listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                        if (firebaseAuth.currentUser != null && cont.isActive) {
+                            auth.removeAuthStateListener(listener)
+                            cont.resume(Unit)
+                        }
+                    }
+                    auth.addAuthStateListener(listener)
+                    cont.invokeOnCancellation { auth.removeAuthStateListener(listener) }
+                    if (auth.currentUser != null && cont.isActive) {
+                        auth.removeAuthStateListener(listener)
+                        cont.resume(Unit)
+                    }
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.w(TAG, "awaitAuthReady: timed out waiting for auth restore")
+        }
+    }
+
+    private fun isPermissionDenied(e: Exception): Boolean =
+        e is FirebaseFirestoreException && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+
+    /** Runs a Firestore read after auth is ready; retries once on PERMISSION_DENIED. */
+    private suspend fun <T> withAuthReady(block: suspend () -> T): T {
+        awaitAuthReady()
+        return try {
+            block()
+        } catch (e: Exception) {
+            if (isPermissionDenied(e) && auth.currentUser != null) {
+                Log.w(TAG, "withAuthReady: denied on first attempt, retrying once")
+                delay(1500)
+                awaitAuthReady()
+                block()
+            } else {
+                throw e
+            }
+        }
     }
 
     suspend fun getProducts(): Resource<List<Product>> {
@@ -46,7 +112,7 @@ class AdminRepository(
 
             // 2. Load Firestore products (isolated: failure doesn't block local products)
             val firestoreProducts = try {
-                val docs = firestore.collection("admin_products").get().await()
+                val docs = withAuthReady { firestore.collection("admin_products").get().await() }
                 docs.mapNotNull { doc ->
                     val d = doc.data
                     val rawSkus = d["skus"] as? List<Map<String, Any>> ?: emptyList()
@@ -112,52 +178,75 @@ class AdminRepository(
         }
     }
 
+    private fun readLimitedBytes(stream: InputStream, maxBytes: Int): ByteArray? {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) return null
+            output.write(buffer, 0, read)
+        }
+        return output.toByteArray()
+    }
+
     suspend fun uploadImage(uri: Uri): Resource<String> {
         return try {
-            Log.d(TAG, "uploadImage: uri=$uri")
-            val inputStream = context.contentResolver.openInputStream(uri)
-                ?: return Resource.Error("Cannot open image")
-            val bytes = inputStream.readBytes()
-            inputStream.close()
+            Log.d(TAG, "uploadImage: preparing authenticated upload")
+            val declaredMime = context.contentResolver.getType(uri)?.lowercase()
+            val mimeType = (when (declaredMime) {
+                "image/jpg", "image/pjpeg" -> "image/jpeg"
+                else -> declaredMime
+            }) ?: return Resource.Error("Only JPEG, PNG, and WebP images are allowed.")
+            if (mimeType !in ALLOWED_IMAGE_MIME_TYPES) {
+                return Resource.Error("Only JPEG, PNG, and WebP images are allowed.")
+            }
 
-            val requestBody = bytes.toRequestBody("image/*".toMediaTypeOrNull())
-            val multipart = MultipartBody.Part.createFormData("image", "upload.jpg", requestBody)
+            val inputStream = withContext(Dispatchers.IO) {
+                context.contentResolver.openInputStream(uri)
+            } ?: return Resource.Error("Cannot open image")
+            val bytes = withContext(Dispatchers.IO) {
+                inputStream.use { readLimitedBytes(it, MAX_IMAGE_UPLOAD_BYTES) }
+            } ?: return Resource.Error("Image must be 10 MB or smaller.")
 
-            val client = OkHttpClient.Builder()
-                .connectTimeout(30, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
-                .writeTimeout(60, TimeUnit.SECONDS)
-                .build()
+            val extension = when (mimeType) {
+                "image/png" -> "png"
+                "image/webp" -> "webp"
+                else -> "jpg"
+            }
+            val requestBody = bytes.toRequestBody(mimeType.toMediaTypeOrNull())
+            val multipart = MultipartBody.Part.createFormData("image", "upload.$extension", requestBody)
 
-            val body = MultipartBody.Builder()
-                .setType(MultipartBody.FORM)
-                .addPart(multipart)
-                .build()
-
-            val request = Request.Builder()
-                .url("${Constants.BASE_URL}upload")
-                .post(body)
-                .build()
-
-            val response = withContext(Dispatchers.IO) { client.newCall(request).execute() }
-            val responseBody = response.body?.string()
-
-            if (response.isSuccessful && responseBody != null) {
-                val json = JSONObject(responseBody)
-                if (json.getBoolean("success")) {
-                    val data = json.getJSONObject("data")
-                    val url = data.getString("url")
-                    Log.d(TAG, "uploadImage: SUCCESS url=$url")
+            val response = apiService.uploadImage(multipart)
+            if (!response.isSuccessful) {
+                val errorBody = runCatching {
+                    response.errorBody()?.string()?.let { Gson().fromJson(it, UploadResponse::class.java) }
+                }.getOrNull()
+                val message = when (response.code()) {
+                    413 -> "Image must be 10 MB or smaller."
+                    415 -> "Only JPEG, PNG, and WebP images are allowed."
+                    429 -> "Too many uploads. Please wait and try again."
+                    401, 403 -> "Admin sign-in required to upload images."
+                    426 -> errorBody?.message ?: "Please update the app to upload images."
+                    else -> errorBody?.message ?: "Upload failed (HTTP ${response.code()})"
+                }
+                Log.w(TAG, "uploadImage: failed HTTP ${response.code()} code=${errorBody?.code}")
+                Resource.Error(message)
+            } else {
+                val body = response.body()
+                val url = body?.data?.url
+                if (body?.success == true && !url.isNullOrBlank()) {
+                    Log.d(TAG, "uploadImage: SUCCESS")
                     Resource.Success(url)
                 } else {
-                    Resource.Error(json.optString("message", "Upload failed"))
+                    Resource.Error(body?.message ?: "Upload failed")
                 }
-            } else {
-                Resource.Error("Upload failed: HTTP ${response.code}")
             }
         } catch (e: Exception) {
-            Log.e(TAG, "uploadImage: FAILED: ${e.message}", e)
-            Resource.Error("Upload error: ${e.message}")
+            Log.e(TAG, "uploadImage: FAILED: ${e.message}")
+            Resource.Error("Upload error: ${e.message ?: "Unknown error"}")
         }
     }
 
@@ -175,9 +264,11 @@ class AdminRepository(
     suspend fun getAllOrders(): Resource<List<Order>> {
         return try {
             Log.d(TAG, "getAllOrders")
-            val docs = firestore.collection("all_orders")
-                .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
-                .get().await()
+            val docs = withAuthReady {
+                firestore.collection("all_orders")
+                    .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                    .get().await()
+            }
             val orders = docs.mapNotNull { it.toObject(Order::class.java) }
             Resource.Success(orders)
         } catch (e: Exception) {
@@ -189,26 +280,42 @@ class AdminRepository(
     suspend fun updateOrderStatus(orderId: String, status: OrderStatus): Resource<Unit> {
         return try {
             Log.d(TAG, "updateOrderStatus: orderId=$orderId, status=$status")
-            firestore.collection("all_orders").document(orderId)
-                .update("status", status.name).await()
-            val orderDoc = firestore.collection("all_orders").document(orderId).get().await()
-            val userId = orderDoc.getString("userId")
-            if (!userId.isNullOrEmpty()) {
-                firestore.collection("users").document(userId)
-                    .collection("orders").document(orderId)
-                    .update("status", status.name).await()
+            when (
+                val result = executeCheckoutCall {
+                    apiService.updateAdminOrderStatus(
+                        orderId = orderId,
+                        body = AdminOrderStatusRequest(status = status.name)
+                    )
+                }
+            ) {
+                is CheckoutResult.Success -> Resource.Success(Unit)
+                is CheckoutResult.Pending -> Resource.Error(result.message)
+                is CheckoutResult.Error -> Resource.Error(result.message)
             }
-            Resource.Success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "updateOrderStatus: FAILED: ${e.message}", e)
             Resource.Error(e.message ?: "Failed to update order status")
         }
     }
 
+    suspend fun collectCodPayment(orderId: String): Resource<Unit> {
+        return try {
+            Log.d(TAG, "collectCodPayment: orderId=$orderId")
+            when (val result = executeCheckoutCall { apiService.collectAdminCodPayment(orderId) }) {
+                is CheckoutResult.Success -> Resource.Success(Unit)
+                is CheckoutResult.Pending -> Resource.Error(result.message)
+                is CheckoutResult.Error -> Resource.Error(result.message)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "collectCodPayment: FAILED: ${e.message}", e)
+            Resource.Error(e.message ?: "Failed to confirm Cash on Delivery collection")
+        }
+    }
+
     suspend fun getAllUsers(): Resource<List<User>> {
         return try {
             Log.d(TAG, "getAllUsers")
-            val docs = firestore.collection("users").get().await()
+            val docs = withAuthReady { firestore.collection("users").get().await() }
             val users = docs.mapNotNull { doc ->
                 val data = doc.data
                 User(
@@ -232,11 +339,11 @@ class AdminRepository(
 
     suspend fun getDashboardStats(): Resource<DashboardStats> {
         return try {
-            val productsCount = firestore.collection("admin_products").get().await().size()
-            val ordersCount = firestore.collection("all_orders").get().await().size()
-            val usersCount = firestore.collection("users").get().await().size()
+            val productsCount = withAuthReady { firestore.collection("admin_products").get().await() }.size()
+            val ordersCount = withAuthReady { firestore.collection("all_orders").get().await() }.size()
+            val usersCount = withAuthReady { firestore.collection("users").get().await() }.size()
             var totalRevenue = 0.0
-            val orderDocs = firestore.collection("all_orders").get().await()
+            val orderDocs = withAuthReady { firestore.collection("all_orders").get().await() }
             for (doc in orderDocs) {
                 totalRevenue += (doc.data["total"] as? Number)?.toDouble() ?: 0.0
             }
@@ -244,56 +351,6 @@ class AdminRepository(
         } catch (e: Exception) {
             Log.e(TAG, "getDashboardStats: FAILED: ${e.message}", e)
             Resource.Error(e.message ?: "Failed to load stats")
-        }
-    }
-
-    suspend fun resetAllData(): Resource<String> {
-        return try {
-            Log.d(TAG, "resetAllData: started")
-
-            // 1. Clear all_orders
-            val allOrdersDocs = firestore.collection("all_orders").get().await()
-            val batch1 = firestore.batch()
-            for (doc in allOrdersDocs.documents) {
-                batch1.delete(doc.reference)
-            }
-            batch1.commit().await()
-            Log.d(TAG, "resetAllData: cleared ${allOrdersDocs.size()} orders from all_orders")
-
-            // 2. For each user, clear orders, cart, reset spending
-            val userDocs = firestore.collection("users").get().await()
-            var resetCount = 0
-            for (userDoc in userDocs.documents) {
-                val uid = userDoc.id
-                val batch2 = firestore.batch()
-
-                // Clear user's orders subcollection
-                val userOrders = firestore.collection("users").document(uid)
-                    .collection("orders").get().await()
-                for (orderDoc in userOrders.documents) {
-                    batch2.delete(orderDoc.reference)
-                }
-
-                // Clear user's cart subcollection
-                val cartItems = firestore.collection("users").document(uid)
-                    .collection("cart").get().await()
-                for (cartDoc in cartItems.documents) {
-                    batch2.delete(cartDoc.reference)
-                }
-
-                batch2.commit().await()
-
-                // Reset spending stats
-                firestore.collection("users").document(uid)
-                    .update("totalSpent", 0.0, "orderCount", 0).await()
-                resetCount++
-            }
-            Log.d(TAG, "resetAllData: reset $resetCount users")
-
-            Resource.Success("Cleared ${allOrdersDocs.size()} orders, reset $resetCount users")
-        } catch (e: Exception) {
-            Log.e(TAG, "resetAllData: FAILED: ${e.message}", e)
-            Resource.Error(e.message ?: "Failed to reset data")
         }
     }
 

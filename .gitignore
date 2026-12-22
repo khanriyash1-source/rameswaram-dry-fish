@@ -27,3 +27,10 @@ backend/server.log
 
 # Sensitive
 photo's/
+
+# Android signing material - never commit
+android/key.properties
+android/**/*.jks
+android/**/*.keystore
+android/**/*.p12
+android/upload-key-reset-*/
