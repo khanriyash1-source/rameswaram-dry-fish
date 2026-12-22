@@ -1,6 +1,6 @@
 # Security Hardening, Rollout, and Rollback Runbook
 
-Status: local implementation and verification complete. No commit, deployment, production configuration change, secret access, payment request, or Play Store action has been performed.
+Status: local implementation and verification complete; scoped commit `604583b` created. Production deployment and platform rollout status are tracked separately.
 
 ## Implemented Controls
 
@@ -75,14 +75,14 @@ Copy `backend/.env.example` and set values through the hosting provider. Do not 
 ## Verification Performed
 
 - Backend: `npm test` passed `182/182`, including new config/CORS, policy middleware, rate limiting, upload, legacy routes, webhook signing, and checkout policy tests.
-- Android: `./gradlew :app:testDebugUnitTest :app:lintDebug` succeeded; `12/12` unit tests passed, lint completed with `0 errors` and `120 warnings`.
-- Website: `npx tsc --noEmit` passed; targeted ESLint for `src/lib/checkout-api.ts` and `src/app/checkout/page.tsx` passed; `npm run build` succeeded.
-- Repository-wide website `npm run lint` still reports pre-existing errors in unrelated files (for example `cart`, profile, shop, `firestore.ts`, `Header.tsx`, and `sitemap.ts`). Those files were not changed for this hardening.
+- Android: `./gradlew :app:testDebugUnitTest` passed `12/12`; `:app:lintDebug` completed with `0 errors` and `122 warnings`; signed release AAB built and verified. The release reports package `com.rameswaram.dryfish`, `versionCode 20`, `versionName 1.0.3`.
+- Website: `npx tsc --noEmit` passed; `npm run lint` passed with `0 errors` and `8 warnings`; `npm run build` (`next build --webpack`) passed.
+- Firestore rules: `npm run test:rules` in `website/` passed `79/79`.
 
 ## Release Gates and Residual Risks
 
-- Production `ADMIN_EMAILS`, Render/Vercel environment state, Razorpay webhook configuration, and Play version code availability remain unverified locally.
+- Production Render Firebase Admin and `ADMIN_EMAILS` configuration has been applied through the authenticated deployment workflow; Vercel environment state, Razorpay webhook configuration, and Play version code availability still require platform verification.
 - Legacy orders and payment-order tracking are in-memory and per process; they reset on restart and are not shared across multiple instances. Unlinked legacy create-order requests still rely on client-supplied amounts for compatibility, so legacy routes must be treated as a transition path and retired once old app versions are gone. Do not rely on legacy routes as durable order storage.
 - Rate limiters are in-memory per backend instance; checkout creation limits are not globally coordinated across multiple Render instances. The current repository has no shared Redis/store or proxy rate-limit configuration. Keep the process-local limiter for single-instance protection; if scaling to multiple instances, add Render/proxy-level rate limiting or a shared limiter as a separate infrastructure change for strict global enforcement.
-- Full website lint remains non-green because of pre-existing errors in untouched files.
+- Website lint passes with 0 errors and 8 warnings; warnings should be reviewed separately.
 - No production operation should proceed without owner approval of the secret rotation, admin allowlist, release version bump, and flag schedule.
