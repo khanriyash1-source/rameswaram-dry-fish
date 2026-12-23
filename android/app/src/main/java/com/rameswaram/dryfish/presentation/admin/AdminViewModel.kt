@@ -149,22 +149,6 @@ class AdminViewModel(
         }
     }
 
-    fun collectCodPayment(orderId: String) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            when (val result = adminRepository.collectCodPayment(orderId)) {
-                is Resource.Success -> {
-                    loadOrders()
-                    loadDashboard()
-                }
-                is Resource.Error -> _uiState.value = _uiState.value.copy(
-                    error = result.message, isLoading = false
-                )
-                else -> {}
-            }
-        }
-    }
-
     fun loadUsers() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)

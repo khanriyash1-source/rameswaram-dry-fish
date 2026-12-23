@@ -1,6 +1,8 @@
 import { auth } from './firebase';
 
-export type CheckoutPaymentMethod = 'RAZORPAY' | 'COD';
+// Active checkout supports Razorpay only. COD remains readable for historical order status.
+export type CheckoutPaymentMethod = 'RAZORPAY';
+export type CheckoutStatusPaymentMethod = 'RAZORPAY' | 'COD';
 
 export interface CheckoutDraftItem {
   productId: string;
@@ -47,18 +49,6 @@ export interface PaymentVerifiedData {
   order?: Record<string, unknown> | null;
 }
 
-export interface CodOrderData {
-  state: 'COD_PENDING' | 'COD_COLLECTED';
-  orderId: string;
-  orderNumber: string;
-  paymentMethod: 'COD';
-  paymentStatus: 'PENDING' | 'PAID';
-  orderStatus: string;
-  total: number;
-  currency: string;
-  order?: Record<string, unknown>;
-}
-
 export interface OrderStatusData {
   state:
     | 'PENDING'
@@ -67,11 +57,12 @@ export interface OrderStatusData {
     | 'RECONCILIATION'
     | 'PAYMENT_CAPTURED'
     | 'PAYMENT_AUTHORIZED'
+    // Historical COD intents remain readable; COD can no longer be created or collected.
     | 'COD_PENDING'
     | 'COD_COLLECTED'
     | string;
   orderId: string;
-  paymentMethod?: CheckoutPaymentMethod;
+  paymentMethod?: CheckoutStatusPaymentMethod;
   paymentStatus?: string;
   orderStatus?: string | null;
   total?: number;
@@ -274,16 +265,6 @@ export async function verifyCheckoutPayment(input: {
   razorpay_signature: string;
 }): Promise<PaymentVerifiedData> {
   return checkoutRequest<PaymentVerifiedData>('/verify-payment', {
-    method: 'POST',
-    body: input,
-  });
-}
-
-export async function createCodCheckout(input: {
-  orderId: string;
-  draft: CheckoutDraft;
-}): Promise<CodOrderData> {
-  return checkoutRequest<CodOrderData>('/create-cod-order', {
     method: 'POST',
     body: input,
   });

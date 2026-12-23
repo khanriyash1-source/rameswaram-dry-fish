@@ -23,10 +23,6 @@ function makeService(calls) {
       calls.push(['createPayment', args]);
       return { type: 'payment_init', data: { orderId: args.body.orderId } };
     },
-    async createCodOrder(args) {
-      calls.push(['createCodOrder', args]);
-      return { type: 'cod_order', data: { orderId: args.body.orderId, state: 'COD_PENDING' } };
-    },
     async verifyPayment(args) {
       calls.push(['verifyPayment', args]);
       return {
@@ -124,19 +120,18 @@ test('checkout creation applies Android update gating before calling the service
     assert.equal(calls.length, 1);
     assert.equal(calls[0][0], 'createPayment');
 
-    const browser = await request('/create-cod-order', {
+    const removedCod = await request('/create-cod-order', {
       headers: { 'user-agent': 'Mozilla/5.0' },
       body: { orderId: 'order-2' },
     });
-    assert.equal(browser.status, 200);
-    assert.equal(calls.length, 2);
-    assert.equal(calls[1][0], 'createCodOrder');
+    assert.equal(removedCod.status, 404);
+    assert.equal(calls.length, 1);
   });
 });
 
 test('checkout maintenance blocks creation but leaves verification, status, and webhook available', async () => {
   await withCheckoutServer({ checkoutMaintenance: true }, async ({ request, calls }) => {
-    for (const pathname of ['/create-payment', '/create-cod-order']) {
+    for (const pathname of ['/create-payment']) {
       const blocked = await request(pathname, {
         headers: {
           'x-app-platform': 'android',
@@ -148,6 +143,16 @@ test('checkout maintenance blocks creation but leaves verification, status, and 
       assert.equal(blocked.body.code, 'CHECKOUT_MAINTENANCE');
       assert.equal(blocked.body.retryable, false);
     }
+    assert.equal(calls.length, 0);
+
+    const removedCod = await request('/create-cod-order', {
+      headers: {
+        'x-app-platform': 'android',
+        'x-app-version-code': '21',
+      },
+      body: { orderId: 'order-1' },
+    });
+    assert.equal(removedCod.status, 404);
     assert.equal(calls.length, 0);
 
     const oldAndroidVerify = await request('/verify-payment', {

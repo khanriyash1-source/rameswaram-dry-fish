@@ -161,9 +161,6 @@ fun AdminOrdersScreen(
                             users = uiState.users,
                             onStatusChange = { status ->
                                 viewModel.updateOrderStatus(order.id, status)
-                            },
-                            onCollectCod = {
-                                viewModel.collectCodPayment(order.id)
                             }
                         )
                     }
@@ -177,8 +174,7 @@ fun AdminOrdersScreen(
 private fun OrderCard(
     order: Order,
     users: List<User>,
-    onStatusChange: (OrderStatus) -> Unit,
-    onCollectCod: () -> Unit
+    onStatusChange: (OrderStatus) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     var showStatusMenu by remember { mutableStateOf(false) }
@@ -216,16 +212,6 @@ private fun OrderCard(
                 Text("COD Status: ${order.cod?.status ?: order.paymentStatus}", fontSize = 13.sp, color = Color.Gray)
             }
             Text("Ordered: ${order.createdAt.formatDate()}", fontSize = 12.sp, color = Color.Gray)
-
-            if (order.paymentMethod == PaymentMethod.COD && order.paymentStatus == "PENDING") {
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onCollectCod,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Mark COD Payment Collected")
-                }
-            }
 
             Spacer(Modifier.height(8.dp))
 

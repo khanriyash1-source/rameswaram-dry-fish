@@ -15,9 +15,7 @@ import {
 import {
   CheckoutApiError,
   CheckoutDraft,
-  CheckoutPaymentMethod,
   PaymentInitData,
-  createCodCheckout,
   createPaymentIntent,
   createUuidV4,
   delay,
@@ -145,7 +143,6 @@ export default function CheckoutPage() {
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState<CheckoutPaymentMethod>('RAZORPAY');
   const [loading, setLoading] = useState(true);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -356,7 +353,7 @@ export default function CheckoutPage() {
     );
   }
 
-  const handlePlaceOrder = async (method: CheckoutPaymentMethod) => {
+  const handlePlaceOrder = async () => {
     if (!user) {
       setError('User not authenticated.');
       return;
@@ -382,7 +379,7 @@ export default function CheckoutPage() {
     let attemptOrderId: string | undefined;
     try {
       const draft: CheckoutDraft = {
-        paymentMethod: method,
+        paymentMethod: 'RAZORPAY',
         currency: 'INR',
         items: cartItems.map((item) => ({
           productId: item.productId,
@@ -402,17 +399,6 @@ export default function CheckoutPage() {
       const reservation = reserveOrderId(draft, selectedAddressId);
       const orderId = reservation.orderId;
       attemptOrderId = orderId;
-
-      if (method === 'COD') {
-        const codOrder = await createCodCheckout({ orderId, draft });
-        if (codOrder.state === 'COD_PENDING' || codOrder.state === 'COD_COLLECTED') {
-          await clearUserCart(user.uid);
-          clearAttempt();
-          router.push(`/orders/${orderId}`);
-          return;
-        }
-        throw new Error('Cash on Delivery order could not be confirmed.');
-      }
 
       const pendingVerification = checkoutAttemptRef.current?.verification;
       if (pendingVerification) {
@@ -659,40 +645,14 @@ export default function CheckoutPage() {
               <CreditCard size={24} className="mr-2" /> Payment Method
             </h2>
             <div className="space-y-4">
-              <label
-                className={`flex items-center p-4 border rounded-lg cursor-pointer hover:bg-gray-50 ${
-                  paymentMethod === 'RAZORPAY' ? 'border-primary-DEFAULT' : 'border-gray-200'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="paymentMethod"
-                  value="RAZORPAY"
-                  checked={paymentMethod === 'RAZORPAY'}
-                  onChange={() => setPaymentMethod('RAZORPAY')}
-                  className="mr-3 accent-primary-DEFAULT"
-                />
+              <div className="flex items-center p-4 border border-primary-DEFAULT rounded-lg">
                 <span className="text-sm font-semibold text-[#0EA5C7] mr-2">Razorpay</span>
                 <span className="text-sm text-text-DEFAULT">Cards, UPI, Netbanking</span>
-              </label>
-              <label
-                className={`flex items-center p-4 border rounded-lg cursor-pointer hover:bg-gray-50 ${
-                  paymentMethod === 'COD' ? 'border-primary-DEFAULT' : 'border-gray-200'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="paymentMethod"
-                  value="COD"
-                  checked={paymentMethod === 'COD'}
-                  onChange={() => setPaymentMethod('COD')}
-                  className="mr-3 accent-primary-DEFAULT"
-                />
-                <span className="text-sm font-semibold text-secondary-DEFAULT mr-2">
-                  Cash on Delivery
-                </span>
-                <span className="text-sm text-text-DEFAULT">Pay when your order arrives</span>
-              </label>
+              </div>
+              <p className="text-xs text-text-light">
+                Online payment via Razorpay is the only available payment method. Payments are
+                processed securely by Razorpay.
+              </p>
             </div>
           </div>
 
@@ -718,27 +678,25 @@ export default function CheckoutPage() {
               </div>
             </div>
             <button
-              onClick={() => handlePlaceOrder(paymentMethod)}
+              onClick={() => handlePlaceOrder()}
               disabled={
                 checkoutLoading ||
                 cartItems.length === 0 ||
                 !selectedAddressId ||
-                (paymentMethod === 'RAZORPAY' && !razorpayReady)
+                !razorpayReady
               }
               className="bg-[#F97316] hover:bg-[#E65100] disabled:bg-gray-300 disabled:text-gray-500 text-white font-semibold py-3 px-6 rounded-full w-full transition-colors flex items-center justify-center disabled:cursor-not-allowed"
             >
-              {checkoutLoading || (paymentMethod === 'RAZORPAY' && !razorpayReady) ? (
+              {checkoutLoading || !razorpayReady ? (
                 <Loader2 size={20} className="animate-spin mr-2" />
               ) : (
                 <ShieldCheck size={20} className="mr-2" />
               )}
               {checkoutLoading
                 ? 'Processing...'
-                : paymentMethod === 'RAZORPAY' && !razorpayReady
+                : !razorpayReady
                   ? 'Loading payment...'
-                  : paymentMethod === 'COD'
-                    ? 'Place COD Order'
-                    : 'Place Order & Pay'}
+                  : 'Place Order & Pay'}
             </button>
             {error && <p className="text-red-500 text-sm text-center mt-3">{error}</p>}
             <p className="text-center text-text-light text-sm mt-3 flex items-center justify-center">

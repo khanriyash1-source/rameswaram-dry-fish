@@ -7,6 +7,7 @@
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint",
+    "test:checkout": "node --test scripts/checkout-cod-removal.test.mjs",
     "test:rules": "node scripts/run-rules-tests.mjs"
   },
   "dependencies": {

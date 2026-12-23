@@ -11,7 +11,7 @@ const {
 
 function makeDraft(overrides = {}) {
   return {
-    paymentMethod: 'COD',
+    paymentMethod: 'RAZORPAY',
     currency: 'INR',
     items: [
       { productId: 'p1', skuId: 's1', quantity: 1 },
@@ -63,7 +63,7 @@ test('hash payload contains only the normalized logical draft fields and verifie
 
   assert.deepEqual(payload, {
     uid: 'user-1',
-    paymentMethod: 'COD',
+    paymentMethod: 'RAZORPAY',
     currency: 'INR',
     items: [
       { productId: 'p1', skuId: 's1', quantity: 1 },
@@ -90,7 +90,7 @@ test('hash is invariant to item order, whitespace, line endings, and address per
   const variant = computeDraftHash({
     uid: ' user-1 ',
     draft: makeDraft({
-      paymentMethod: ' COD ',
+      paymentMethod: ' RAZORPAY ',
       currency: ' INR ',
       items: [
         { productId: ' p2 ', skuId: ' s2 ', quantity: 2 },
@@ -118,7 +118,6 @@ test('hash changes for every material draft field', () => {
   const baseline = computeDraftHash({ uid: 'user-1', draft: makeDraft() });
   const variants = [
     computeDraftHash({ uid: 'user-2', draft: makeDraft() }),
-    computeDraftHash({ uid: 'user-1', draft: makeDraft({ paymentMethod: 'RAZORPAY' }) }),
     computeDraftHash({
       uid: 'user-1',
       draft: makeDraft({

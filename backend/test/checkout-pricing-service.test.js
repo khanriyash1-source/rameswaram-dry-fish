@@ -8,7 +8,7 @@ const {
 
 function makeDraft(overrides = {}) {
   return {
-    paymentMethod: 'COD',
+    paymentMethod: 'RAZORPAY',
     currency: 'INR',
     items: [{ productId: 'p1', skuId: 'p1-100g', quantity: 1 }],
     shippingAddress: {
@@ -115,7 +115,7 @@ test('service returns normalized draft, server pricing, immutable product snapsh
   });
 
   assert.equal(result.uid, 'verified-user');
-  assert.equal(result.draft.paymentMethod, 'COD');
+  assert.equal(result.draft.paymentMethod, 'RAZORPAY');
   assert.equal(result.draft.currency, 'INR');
   assert.match(result.draftHash, /^[0-9a-f]{64}$/);
   assert.deepEqual(result.pricing, {

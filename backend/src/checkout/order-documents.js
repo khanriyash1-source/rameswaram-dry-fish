@@ -145,37 +145,6 @@ function validateOnlineOrderDocument(doc, intent, { paymentId, razorpayOrderId }
   return { ok: false, code: 'PAYMENT_STATUS_CONFLICT' };
 }
 
-function validateCodOrderDocument(doc, intent) {
-  const immutable = immutableValidation(doc, intent);
-  if (!immutable.ok) return immutable;
-  if (doc.paymentMethod !== 'COD') {
-    return { ok: false, code: 'PAYMENT_METHOD_CONFLICT' };
-  }
-  if (
-    (doc.paymentId !== undefined && doc.paymentId !== null && doc.paymentId !== '') ||
-    (doc.razorpayOrderId !== undefined &&
-      doc.razorpayOrderId !== null &&
-      doc.razorpayOrderId !== '')
-  ) {
-    return { ok: false, code: 'COD_PAYMENT_ID_CONFLICT' };
-  }
-  const cod = doc.cod;
-  const codStatus = isPlainObject(cod) ? cod.status : undefined;
-  if (doc.paymentStatus === 'PAID') {
-    if (codStatus !== 'COLLECTED') {
-      return { ok: false, code: 'COD_STATE_CONFLICT' };
-    }
-    return { ok: true };
-  }
-  if (doc.paymentStatus === 'PENDING' || doc.paymentStatus === undefined) {
-    if (codStatus !== undefined && codStatus !== 'PENDING') {
-      return { ok: false, code: 'COD_STATE_CONFLICT' };
-    }
-    return { ok: true };
-  }
-  return { ok: false, code: 'COD_STATE_CONFLICT' };
-}
-
 function timelineEntry(status, timestamp, description) {
   return { status, timestamp, description };
 }
@@ -256,68 +225,6 @@ function buildOnlineOrderDocument({
   };
 }
 
-function chooseCodStatus(source) {
-  if (source && ORDER_STATUSES.includes(source.status)) return source.status;
-  return 'PENDING';
-}
-
-function buildCodOrderDocument({
-  intent,
-  existingCustomer,
-  existingAdmin,
-  nowIso,
-  collected = false,
-  collectedBy,
-  collectedAt,
-}) {
-  const source = existingCustomer || existingAdmin || null;
-  const status = chooseCodStatus(source);
-  const createdAt =
-    source && typeof source.createdAt === 'string' && source.createdAt !== ''
-      ? source.createdAt
-      : intent.createdAt || nowIso;
-  const timeline = validTimeline(source && source.timeline);
-  if (collected) {
-    if (!timeline.some((entry) => entry.description === 'Cash on Delivery payment collected')) {
-      timeline.push(timelineEntry(status, collectedAt || nowIso, 'Cash on Delivery payment collected'));
-    }
-  } else if (timeline.length === 0) {
-    timeline.push(timelineEntry('PENDING', createdAt, 'Order placed successfully (Cash on Delivery)'));
-  }
-
-  const doc = {
-    id: intent.orderId,
-    userId: intent.uid,
-    orderNumber: intent.orderNumber,
-    items: orderItemsFromSnapshot(intent.snapshot.items),
-    status,
-    timeline,
-    shippingAddress: { ...intent.snapshot.shippingAddress },
-    paymentMethod: 'COD',
-    paymentStatus: collected ? 'PAID' : 'PENDING',
-    cod: collected
-      ? {
-          status: 'COLLECTED',
-          collectedAt: collectedAt || nowIso,
-          collectedBy: collectedBy || null,
-        }
-      : { status: 'PENDING' },
-    subtotal: intent.snapshot.subtotal,
-    deliveryCharge: intent.snapshot.deliveryCharge,
-    discount: intent.snapshot.discount,
-    total: intent.snapshot.total,
-    currency: intent.snapshot.currency || 'INR',
-    couponApplied: source && source.couponApplied !== undefined ? source.couponApplied : null,
-    notes: intent.snapshot.notes || '',
-    createdAt,
-    updatedAt: nowIso,
-    estimatedDelivery:
-      source && source.estimatedDelivery !== undefined ? source.estimatedDelivery : null,
-  };
-  if (collected) doc.paymentCollectedAt = collectedAt || nowIso;
-  return doc;
-}
-
 function buildAdminUpdatedOrder(existing, userId, status, timestamp) {
   const timeline = validTimeline(existing.timeline);
   timeline.push(timelineEntry(status, timestamp, `Order marked ${status.toLowerCase()}`));
@@ -335,12 +242,10 @@ module.exports = {
   ORDER_STATUSES,
   PAID_ORDER_STATUSES,
   buildAdminUpdatedOrder,
-  buildCodOrderDocument,
   buildOnlineOrderDocument,
   immutableValidation,
   isPlainObject,
   orderItemsFromSnapshot,
   timelineEntry,
-  validateCodOrderDocument,
   validateOnlineOrderDocument,
 };

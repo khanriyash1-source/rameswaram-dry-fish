@@ -11,7 +11,6 @@ const { createPaymentIntentService } = require('../checkout/payment-intent-servi
 const { createRazorpayOrderGateway } = require('../checkout/razorpay-order-gateway');
 const { createOrderFinalizationService } = require('../checkout/order-finalization-service');
 const { createPaymentVerificationService } = require('../checkout/payment-verification-service');
-const { createCodOrderService } = require('../checkout/cod-order-service');
 const { createAdminOrderService } = require('../checkout/admin-order-service');
 const { createOrderStatusService } = require('../checkout/order-status-service');
 const { createWebhookService } = require('../checkout/webhook-service');
@@ -62,7 +61,6 @@ function createDefaultServiceFactory({
             keySecret,
           })
         : null);
-    const codOrderService = createCodOrderService({ firestore, pricingService });
     const adminOrderService = createAdminOrderService({ firestore });
     const orderStatusService = verificationService
       ? createOrderStatusService({
@@ -106,8 +104,6 @@ function createDefaultServiceFactory({
         }
         return orderStatusService.getStatus(args);
       },
-      createCodOrder: (args) => codOrderService.createCodOrder(args),
-      collectCodPayment: (args) => codOrderService.collectCodPayment(args),
       updateOrderStatus: (args) => adminOrderService.updateOrderStatus(args),
       processWebhook: (args) => {
         if (!webhookService) {
@@ -282,37 +278,6 @@ function createOrderStatusHandler({ getService }) {
   };
 }
 
-function createCodOrderHandler({ getService }) {
-  if (typeof getService !== 'function') {
-    throw new TypeError('getService must be a function');
-  }
-
-  return async function codOrderHandler(req, res) {
-    const uid = getVerifiedUid(req);
-    if (!uid) return sendUnauthenticated(res);
-    try {
-      const service = resolveService(getService);
-      if (typeof service.createCodOrder !== 'function') {
-        throw new Error('createCodOrder is unavailable');
-      }
-      const result = await service.createCodOrder({ uid, body: req.body });
-      if (result && result.type === 'cod_order') {
-        return res.status(200).json({ success: true, data: result.data });
-      }
-      return res.status(500).json({
-        success: false,
-        code: 'INTERNAL_ERROR',
-        message: 'Cash on Delivery order creation failed',
-      });
-    } catch (error) {
-      return sendCheckoutError(res, error, {
-        code: 'INTERNAL_ERROR',
-        message: 'Cash on Delivery order creation failed',
-      });
-    }
-  };
-}
-
 function createWebhookHandler({ getService }) {
   if (typeof getService !== 'function') {
     throw new TypeError('getService must be a function');
@@ -391,38 +356,6 @@ function createAdminStatusHandler({ getService }) {
   };
 }
 
-function createAdminCollectCodHandler({ getService }) {
-  if (typeof getService !== 'function') {
-    throw new TypeError('getService must be a function');
-  }
-
-  return async function adminCollectCodHandler(req, res) {
-    const uid = getVerifiedUid(req);
-    if (!uid) return sendUnauthenticated(res);
-    try {
-      const service = resolveService(getService);
-      if (typeof service.collectCodPayment !== 'function') {
-        throw new Error('collectCodPayment is unavailable');
-      }
-      const orderId = req && req.params ? req.params.orderId : undefined;
-      const result = await service.collectCodPayment({ adminUid: uid, orderId });
-      if (result && result.type === 'cod_collected') {
-        return res.status(200).json({ success: true, data: result.data });
-      }
-      return res.status(500).json({
-        success: false,
-        code: 'INTERNAL_ERROR',
-        message: 'Cash on Delivery collection confirmation failed',
-      });
-    } catch (error) {
-      return sendCheckoutError(res, error, {
-        code: 'INTERNAL_ERROR',
-        message: 'Cash on Delivery collection confirmation failed',
-      });
-    }
-  };
-}
-
 function createCheckoutRouter({
   authMiddleware = firebaseAuthMiddleware,
   adminAuthMiddleware = defaultAdminAuthMiddleware,
@@ -473,12 +406,6 @@ function createCheckoutRouter({
     authMiddleware,
     createVerifyPaymentHandler({ getService: resolvedGetService })
   );
-  router.post(
-    '/create-cod-order',
-    authMiddleware,
-    ...creationGuards,
-    createCodOrderHandler({ getService: resolvedGetService })
-  );
   router.get(
     '/:orderId/status',
     authMiddleware,
@@ -497,18 +424,6 @@ function createCheckoutRouter({
     adminAuthMiddleware,
     createAdminStatusHandler({ getService: resolvedGetService })
   );
-  router.post(
-    '/admin/orders/:orderId/cod/collect',
-    authMiddleware,
-    adminAuthMiddleware,
-    createAdminCollectCodHandler({ getService: resolvedGetService })
-  );
-  router.post(
-    '/admin/orders/:orderId/collect-cod',
-    authMiddleware,
-    adminAuthMiddleware,
-    createAdminCollectCodHandler({ getService: resolvedGetService })
-  );
   return router;
 }
 
@@ -517,10 +432,8 @@ module.exports = {
   createCreatePaymentHandler,
   createVerifyPaymentHandler,
   createOrderStatusHandler,
-  createCodOrderHandler,
   createWebhookHandler,
   createAdminStatusHandler,
-  createAdminCollectCodHandler,
   createDefaultServiceFactory,
   sendCheckoutError,
 };

@@ -447,6 +447,30 @@ test('legacy retired mode returns 410 for orders but keeps signed webhook proces
   );
 });
 
+test('legacy order creation rejects COD requests without storing an order', async () => {
+  await withLegacyServer({}, async ({ request }) => {
+    for (const paymentMethod of ['COD', 'cod']) {
+      const rejected = await request('/orders', {
+        method: 'POST',
+        token: 'user-a',
+        body: {
+          items: [{ productId: 'p1', quantity: 1 }],
+          paymentMethod,
+          subtotal: 1500,
+          total: 1500,
+        },
+      });
+      assert.equal(rejected.status, 400);
+      assert.equal(rejected.body.success, false);
+      assert.equal(rejected.body.message, 'Invalid payment method');
+    }
+
+    const own = await request('/orders', { token: 'user-a' });
+    assert.equal(own.status, 200);
+    assert.deepEqual(own.body.data, []);
+  });
+});
+
 test('legacy webhook fails closed when its signing secret is not configured', async () => {
   await withLegacyServer(
     { webhookSecret: '' },

@@ -103,11 +103,6 @@ interface ApiService {
         @Body body: PaymentVerificationRequest
     ): Response<CheckoutEnvelope<PaymentVerifiedData>>
 
-    @POST("checkout/create-cod-order")
-    suspend fun createCodOrder(
-        @Body body: CheckoutStartRequest
-    ): Response<CheckoutEnvelope<CodOrderData>>
-
     @GET("checkout/{orderId}/status")
     suspend fun getCheckoutStatus(
         @Path("orderId") orderId: String
@@ -119,8 +114,4 @@ interface ApiService {
         @Body body: AdminOrderStatusRequest
     ): Response<CheckoutEnvelope<AdminOrderStatusData>>
 
-    @POST("checkout/admin/orders/{orderId}/cod/collect")
-    suspend fun collectAdminCodPayment(
-        @Path("orderId") orderId: String
-    ): Response<CheckoutEnvelope<CodOrderData>>
 }

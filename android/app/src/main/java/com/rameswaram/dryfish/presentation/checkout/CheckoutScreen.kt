@@ -39,7 +39,6 @@ import com.rameswaram.dryfish.data.repository.RazorpayEvent
 import com.rameswaram.dryfish.data.repository.RazorpayPaymentBus
 import com.rameswaram.dryfish.domain.model.Address
 import com.rameswaram.dryfish.domain.model.CartItem
-import com.rameswaram.dryfish.domain.model.PaymentMethod
 import com.rameswaram.dryfish.domain.model.RazorpayOrderResponse
 import com.rameswaram.dryfish.presentation.common.LoadingScreen
 import com.rameswaram.dryfish.ui.theme.*
@@ -130,10 +129,7 @@ fun CheckoutScreen(
 
                         // Payment Method
                         item {
-                            PaymentSection(
-                                selectedMethod = uiState.selectedPaymentMethod,
-                                onSelectMethod = { viewModel.selectPaymentMethod(it) }
-                            )
+                            PaymentSection()
                         }
 
                         // Order Items
@@ -172,7 +168,6 @@ fun CheckoutScreen(
                     if (uiState.selectedAddress != null) {
                         SlideToPaySection(
                             total = uiState.pendingAmount ?: uiState.total,
-                            isCod = uiState.selectedPaymentMethod == PaymentMethod.COD,
                             isProcessing = uiState.isPlacingOrder,
                             paymentStep = uiState.paymentStep,
                             onSlideComplete = {
@@ -252,7 +247,6 @@ fun CheckoutScreen(
                         text = when {
                             isUpdateRequired -> "Update Required"
                             isMaintenance -> "Checkout Unavailable"
-                            uiState.selectedPaymentMethod == PaymentMethod.COD -> "Order Not Placed"
                             else -> "Payment Failed"
                         },
                         fontSize = 20.sp,
@@ -429,10 +423,7 @@ private fun AddressSection(
 }
 
 @Composable
-private fun PaymentSection(
-    selectedMethod: PaymentMethod,
-    onSelectMethod: (PaymentMethod) -> Unit
-) {
+private fun PaymentSection() {
     Column {
         Text(
             text = "Payment Method",
@@ -442,29 +433,17 @@ private fun PaymentSection(
         )
 
         PaymentOptionCard(
-            selected = selectedMethod == PaymentMethod.RAZORPAY,
-            title = "Online Payment",
-            subtitle = "Credit/Debit Card, UPI, Net Banking",
+            selected = true,
+            title = "Razorpay",
+            subtitle = "Pay securely via UPI, Credit/Debit Card, and Net Banking",
             badge = "SECURE",
             icon = Icons.Default.Payment,
             accent = SunsetOrange,
-            onClick = { onSelectMethod(PaymentMethod.RAZORPAY) }
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        PaymentOptionCard(
-            selected = selectedMethod == PaymentMethod.COD,
-            title = "Cash on Delivery",
-            subtitle = "Pay when your order arrives",
-            badge = "COD",
-            icon = Icons.Default.LocalShipping,
-            accent = OceanBlue,
-            onClick = { onSelectMethod(PaymentMethod.COD) }
+            onClick = {}
         )
 
         Text(
-            text = "Online payments are processed securely via Razorpay. COD payment is collected at delivery.",
+            text = "Online payment via Razorpay is the only available payment method. Payments are processed securely by Razorpay.",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp)
@@ -726,7 +705,6 @@ private fun SummaryRow(label: String, value: String, valueColor: Color = Materia
 @Composable
 private fun SlideToPaySection(
     total: Double,
-    isCod: Boolean,
     isProcessing: Boolean,
     paymentStep: String,
     onSlideComplete: () -> Unit
@@ -771,11 +749,7 @@ private fun SlideToPaySection(
                 exit = fadeOut()
             ) {
                 Text(
-                    text = if (isCod) {
-                        "Slide to Place COD Order (${total.toRupees()})"
-                    } else {
-                        "Slide to Pay ${total.toRupees()}"
-                    },
+                    text = if (isProcessing) paymentStep else "Slide to Pay ${total.toRupees()}",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

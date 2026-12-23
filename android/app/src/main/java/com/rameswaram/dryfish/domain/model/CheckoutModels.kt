@@ -58,18 +58,6 @@ data class PaymentVerifiedData(
     val order: Order? = null
 )
 
-data class CodOrderData(
-    val state: String,
-    val orderId: String,
-    val orderNumber: String? = null,
-    val paymentMethod: String? = null,
-    val paymentStatus: String? = null,
-    val orderStatus: String? = null,
-    val total: Long? = null,
-    val currency: String? = null,
-    val order: Order? = null
-)
-
 data class CheckoutOrderStatusData(
     val state: String,
     val orderId: String? = null,

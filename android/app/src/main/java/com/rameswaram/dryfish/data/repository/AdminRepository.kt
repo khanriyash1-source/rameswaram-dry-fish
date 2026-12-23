@@ -298,20 +298,6 @@ class AdminRepository(
         }
     }
 
-    suspend fun collectCodPayment(orderId: String): Resource<Unit> {
-        return try {
-            Log.d(TAG, "collectCodPayment: orderId=$orderId")
-            when (val result = executeCheckoutCall { apiService.collectAdminCodPayment(orderId) }) {
-                is CheckoutResult.Success -> Resource.Success(Unit)
-                is CheckoutResult.Pending -> Resource.Error(result.message)
-                is CheckoutResult.Error -> Resource.Error(result.message)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "collectCodPayment: FAILED: ${e.message}", e)
-            Resource.Error(e.message ?: "Failed to confirm Cash on Delivery collection")
-        }
-    }
-
     suspend fun getAllUsers(): Resource<List<User>> {
         return try {
             Log.d(TAG, "getAllUsers")

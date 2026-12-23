@@ -132,12 +132,12 @@ test('router rate-limits checkout creation per authenticated user', async () => 
       retryAfterSeconds: 60,
     });
 
-    const cod = await fetch(`${baseUrl}/api/v1/checkout/create-cod-order`, {
+    const removedCod = await fetch(`${baseUrl}/api/v1/checkout/create-cod-order`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ orderId: ORDER_ID, draft: {} }),
     });
-    assert.equal(cod.status, 429);
+    assert.equal(removedCod.status, 404);
     assert.equal(service.calls.length, 2);
   });
 });

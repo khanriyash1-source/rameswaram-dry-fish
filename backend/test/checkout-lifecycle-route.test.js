@@ -141,19 +141,15 @@ test('webhook route verifies with exact raw body and returns service acknowledge
   assert.equal(calls[0].rawBody.toString('utf8'), payload);
 });
 
-test('admin status and COD collect routes require admin middleware', async () => {
+test('admin status route requires admin middleware and COD collection routes are gone', async () => {
   const calls = [];
   const service = {
     async updateOrderStatus(args) {
-      calls.push({ type: 'status', args });
+      calls.push(args);
       return {
         type: 'order_status',
         data: { orderId: ORDER_ID, status: args.status },
       };
-    },
-    async collectCodPayment(args) {
-      calls.push({ type: 'collect', args });
-      return { type: 'cod_collected', data: { state: 'COD_COLLECTED' } };
     },
   };
   const router = createCheckoutRouter({
@@ -173,15 +169,19 @@ test('admin status and COD collect routes require admin middleware', async () =>
     assert.equal(status.status, 200);
     assert.equal((await status.json()).data.status, 'SHIPPED');
 
-    const collect = await fetch(
-      `${baseUrl}/api/v1/checkout/admin/orders/${ORDER_ID}/cod/collect`,
-      { method: 'POST' }
-    );
-    assert.equal(collect.status, 200);
-    assert.equal((await collect.json()).data.state, 'COD_COLLECTED');
+    for (const pathname of [
+      `/admin/orders/${ORDER_ID}/cod/collect`,
+      `/admin/orders/${ORDER_ID}/collect-cod`,
+    ]) {
+      const collect = await fetch(`${baseUrl}/api/v1/checkout${pathname}`, {
+        method: 'POST',
+      });
+      assert.equal(collect.status, 404);
+    }
   });
-  assert.equal(calls[0].args.adminUid, UID);
-  assert.equal(calls[1].args.adminUid, UID);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].adminUid, UID);
+  assert.equal(calls[0].orderId, ORDER_ID);
 
   const deniedRouter = createCheckoutRouter({
     authMiddleware: passAuth,

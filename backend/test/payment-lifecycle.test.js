@@ -8,7 +8,6 @@ const { computePaymentSignature } = require('../src/checkout/payment-signature')
 const { createOrderFinalizationService } = require('../src/checkout/order-finalization-service');
 const { createPaymentVerificationService } = require('../src/checkout/payment-verification-service');
 const { createWebhookService } = require('../src/checkout/webhook-service');
-const { createCodOrderService } = require('../src/checkout/cod-order-service');
 const { createAdminOrderService } = require('../src/checkout/admin-order-service');
 const { createOrderStatusService } = require('../src/checkout/order-status-service');
 
@@ -386,68 +385,58 @@ test('webhook resolves the intent through the Razorpay order index', async () =>
   assert.equal(firestore.getDocument('payment_intents', ORDER_ID).status, 'FINALIZED');
 });
 
-test('COD order creation and admin collection update counters exactly once', async () => {
-  const firestore = createFakeFirestore();
-  const now = { value: 1797724800000 };
-  const codDraft = {
-    paymentMethod: 'COD',
-    currency: 'INR',
-    items: [{ productId: 'prod-1', skuId: 'sku-1', quantity: 2 }],
-    shippingAddress: snapshot().shippingAddress,
-    notes: '',
-  };
-  const pricingService = {
-    async priceDraft() {
-      return {
-        draft: codDraft,
-        pricing: {
-          items: snapshot().items,
-          subtotal: 20000,
-          deliveryCharge: 0,
-          discount: 0,
-          total: TOTAL,
-          currency: 'INR',
-        },
-      };
-    },
-  };
-  const cod = createCodOrderService({ firestore, pricingService, now: () => now.value });
-  const admin = createAdminOrderService({ firestore, now: () => now.value });
-  const body = { orderId: ORDER_ID, draft: codDraft };
-  const created = await cod.createCodOrder({ uid: UID, body });
-  assert.equal(created.data.state, 'COD_PENDING');
-  assert.equal(created.data.paymentStatus, 'PENDING');
-  assert.equal(created.data.orderStatus, 'PENDING');
-  assert.equal(firestore.getDocument('payment_intents', ORDER_ID).status, 'COD_PENDING');
-  assert.equal(firestore.getDocument('users', UID).orderCount, 1);
-  assert.equal(firestore.getDocument('users', UID).totalSpent || 0, 0);
-  assert.equal(firestore.getDocument(`users/${UID}/counter_events`, `spend__${ORDER_ID}`), undefined);
+test('COD creation and collection modules and handlers are removed', () => {
+  assert.throws(
+    () => require('../src/checkout/cod-order-service'),
+    (error) => error && error.code === 'MODULE_NOT_FOUND'
+  );
+  const checkoutRoutes = require('../src/routes/checkout');
+  assert.equal(checkoutRoutes.createCodOrderHandler, undefined);
+  assert.equal(checkoutRoutes.createAdminCollectCodHandler, undefined);
+  const checkoutExports = require('../src/checkout');
+  assert.equal(checkoutExports.createCodOrderService, undefined);
+  assert.equal(checkoutExports.buildCodOrderDocument, undefined);
+  assert.equal(checkoutExports.collectCodPayment, undefined);
+});
 
-  const retried = await cod.createCodOrder({ uid: UID, body });
-  assert.equal(retried.data.state, 'COD_PENDING');
-  assert.equal(firestore.getDocument('users', UID).orderCount, 1);
-
-  const shipped = await admin.updateOrderStatus({
-    adminUid: 'admin-1',
-    orderId: ORDER_ID,
-    status: 'SHIPPED',
+test('historical COD order intents remain readable without creating or mutating order documents', async () => {
+  const pending = setup({
+    intent: intent({
+      paymentMethod: 'COD',
+      status: 'COD_PENDING',
+      razorpayOrderId: null,
+    }),
   });
-  assert.equal(shipped.data.status, 'SHIPPED');
-  assert.equal(firestore.getDocument(`users/${UID}/orders`, ORDER_ID).status, 'SHIPPED');
-  assert.equal(firestore.getDocument('all_orders', ORDER_ID).status, 'SHIPPED');
+  const pendingResult = await pending.status.getStatus({ uid: UID, orderId: ORDER_ID });
+  assert.equal(pendingResult.type, 'order_status');
+  assert.equal(pendingResult.data.state, 'COD_PENDING');
+  assert.equal(pendingResult.data.paymentMethod, 'COD');
+  assert.equal(pendingResult.data.paymentStatus, 'PENDING');
+  assert.equal(pendingResult.data.codStatus, 'PENDING');
+  assert.equal(pendingResult.data.orderStatus, 'PENDING');
+  assert.equal(pending.firestore.getDocument('payment_intents', ORDER_ID).status, 'COD_PENDING');
+  assert.equal(pending.firestore.getDocument('all_orders', ORDER_ID), undefined);
+  assert.equal(pending.firestore.getDocument(`users/${UID}/orders`, ORDER_ID), undefined);
 
-  const collected = await cod.collectCodPayment({ adminUid: 'admin-1', orderId: ORDER_ID });
-  assert.equal(collected.data.state, 'COD_COLLECTED');
-  assert.equal(collected.data.paymentStatus, 'PAID');
-  assert.equal(collected.data.orderStatus, 'SHIPPED');
-  assert.equal(firestore.getDocument('payment_intents', ORDER_ID).status, 'COD_COLLECTED');
-  assert.equal(firestore.getDocument('users', UID).totalSpent, TOTAL);
-  assert.equal(firestore.getDocument('users', UID).orderCount, 1);
-
-  const again = await cod.collectCodPayment({ adminUid: 'admin-1', orderId: ORDER_ID });
-  assert.equal(again.data.state, 'COD_COLLECTED');
-  assert.equal(firestore.getDocument('users', UID).totalSpent, TOTAL);
-  assert.equal(firestore.getDocument('users', UID).orderCount, 1);
+  const collected = setup({
+    intent: intent({
+      paymentMethod: 'COD',
+      status: 'COD_COLLECTED',
+      razorpayOrderId: null,
+      collectedAt: '2026-12-20T00:05:00.000Z',
+    }),
+  });
+  const collectedResult = await collected.status.getStatus({ uid: UID, orderId: ORDER_ID });
+  assert.equal(collectedResult.data.state, 'COD_COLLECTED');
+  assert.equal(collectedResult.data.paymentMethod, 'COD');
+  assert.equal(collectedResult.data.paymentStatus, 'PAID');
+  assert.equal(collectedResult.data.codStatus, 'COLLECTED');
+  assert.equal(
+    collected.firestore.getDocument('payment_intents', ORDER_ID).status,
+    'COD_COLLECTED'
+  );
+  assert.equal(collected.firestore.getDocument('all_orders', ORDER_ID), undefined);
+  assert.equal(collected.firestore.getDocument(`users/${UID}/orders`, ORDER_ID), undefined);
 });
 
 test('status endpoint marks unpaid after two observations separated by grace and late capture can still finalize', async () => {

@@ -2,7 +2,7 @@
 
 const { CheckoutError } = require('./errors');
 
-const PAYMENT_METHODS = Object.freeze(['COD', 'RAZORPAY']);
+const PAYMENT_METHODS = Object.freeze(['RAZORPAY']);
 const CURRENCY = 'INR';
 const MAX_ITEMS = 100;
 const MAX_ITEM_QUANTITY = 10;
@@ -297,11 +297,11 @@ function normalizeCheckoutDraft(draft) {
   rejectUnknownKeys(draft, DRAFT_FIELDS, '');
 
   if (typeof draft.paymentMethod !== 'string') {
-    throw invalid('INVALID_PAYMENT_METHOD', 'paymentMethod', 'paymentMethod must be COD or RAZORPAY');
+    throw invalid('INVALID_PAYMENT_METHOD', 'paymentMethod', 'paymentMethod must be RAZORPAY');
   }
   const paymentMethod = draft.paymentMethod.trim();
   if (!PAYMENT_METHODS.includes(paymentMethod)) {
-    throw invalid('INVALID_PAYMENT_METHOD', 'paymentMethod', 'paymentMethod must be COD or RAZORPAY');
+    throw invalid('INVALID_PAYMENT_METHOD', 'paymentMethod', 'paymentMethod must be RAZORPAY');
   }
 
   if (typeof draft.currency !== 'string') {

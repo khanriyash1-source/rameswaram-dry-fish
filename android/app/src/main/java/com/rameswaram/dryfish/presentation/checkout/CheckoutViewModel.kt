@@ -16,7 +16,6 @@ import com.rameswaram.dryfish.domain.model.CheckoutDraft
 import com.rameswaram.dryfish.domain.model.CheckoutDraftAddress
 import com.rameswaram.dryfish.domain.model.CheckoutDraftItem
 import com.rameswaram.dryfish.domain.model.Order
-import com.rameswaram.dryfish.domain.model.PaymentMethod
 import com.rameswaram.dryfish.domain.model.PaymentVerificationRequest
 import com.rameswaram.dryfish.domain.model.RazorpayOrderResponse
 import com.rameswaram.dryfish.utils.Constants
@@ -36,7 +35,6 @@ data class CheckoutUiState(
     val isPlacingOrder: Boolean = false,
     val addresses: List<Address> = emptyList(),
     val selectedAddress: Address? = null,
-    val selectedPaymentMethod: PaymentMethod = PaymentMethod.RAZORPAY,
     val subtotal: Double = 0.0,
     val deliveryCharge: Double = Constants.DELIVERY_CHARGE,
     val discount: Double = 0.0,
@@ -128,10 +126,6 @@ class CheckoutViewModel(
         _uiState.value = _uiState.value.copy(selectedAddress = address)
     }
 
-    fun selectPaymentMethod(method: PaymentMethod) {
-        _uiState.value = _uiState.value.copy(selectedPaymentMethod = method)
-    }
-
     fun showAddAddress() {
         _uiState.value = _uiState.value.copy(showAddAddressSheet = true)
     }
@@ -169,7 +163,7 @@ class CheckoutViewModel(
     private fun buildDraft(state: CheckoutUiState, address: Address): CheckoutDraft? {
         if (state.cartItems.isEmpty()) return null
         return CheckoutDraft(
-            paymentMethod = state.selectedPaymentMethod.name,
+            paymentMethod = "RAZORPAY",
             currency = "INR",
             items = state.cartItems.map { cartItem ->
                 CheckoutDraftItem(
@@ -287,13 +281,8 @@ class CheckoutViewModel(
                 pendingBackendOrderId = null,
                 pendingRazorpayOrder = null,
                 pendingAmount = null,
-                paymentStep = if (draft.paymentMethod == "COD") "Creating order..." else "Creating payment order..."
+                paymentStep = "Creating payment order..."
             )
-
-            if (draft.paymentMethod == "COD") {
-                placeCodOrder(orderId, draft)
-                return@launch
-            }
 
             val existingVerification = lastVerificationRequest
             if (existingVerification != null && existingVerification.orderId == orderId) {
@@ -438,54 +427,6 @@ class CheckoutViewModel(
                         result.message,
                         orderId = orderId,
                         clearAttempt = shouldClear,
-                        code = result.code,
-                        updateUrl = result.updateUrl
-                    )
-                    return
-                }
-            }
-        }
-    }
-
-    private suspend fun placeCodOrder(orderId: String, draft: CheckoutDraft) {
-        var attempt = 0
-        while (true) {
-            attempt++
-            when (val result = orderRepository.createCodOrder(orderId, draft)) {
-                is CheckoutResult.Success -> {
-                    val data = result.data
-                    val order = data.order
-                    if (order != null && (data.state == "COD_PENDING" || data.state == "COD_COLLECTED")) {
-                        finishPlacedOrder(orderId, order)
-                    } else {
-                        val fetched = fetchOrder(orderId)
-                        if (fetched != null) {
-                            finishPlacedOrder(orderId, fetched)
-                        } else {
-                            showError(
-                                "Cash on Delivery order could not be confirmed.",
-                                orderId = orderId
-                            )
-                        }
-                    }
-                    return
-                }
-                is CheckoutResult.Pending -> {
-                    if (attempt >= 3) {
-                        showError(
-                            result.message,
-                            orderId = orderId
-                        )
-                        return
-                    }
-                    _uiState.value = _uiState.value.copy(paymentStep = "Creating order...")
-                    delayForRetry(result.retryAfterMs)
-                }
-                is CheckoutResult.Error -> {
-                    showError(
-                        result.message,
-                        orderId = orderId,
-                        clearAttempt = result.code in terminalAttemptCodes,
                         code = result.code,
                         updateUrl = result.updateUrl
                     )

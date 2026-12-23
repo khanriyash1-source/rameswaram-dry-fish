@@ -13,7 +13,6 @@ module.exports = {
   ...require('./webhook-service'),
   ...require('./order-status-service'),
   ...require('./admin-order-service'),
-  ...require('./cod-order-service'),
   ...require('./payment-intent-repository'),
   ...require('./payment-intent-service'),
   ...require('./pricing'),

@@ -14,7 +14,7 @@ Status: local implementation and verification complete; scoped commit `604583b` 
 - Legacy orders require a verified Firebase Bearer token, ignore body `userId`, and scope reads and writes to the verified UID.
 - Legacy Razorpay creation requires auth, maintenance/version checks, rate limiting, a valid amount, and an owned linked order whose total must match the requested amount. Verification requires complete fields, a timing-safe HMAC signature, owned payment order, captured payment, and exact amount/currency.
 - Legacy webhook requires a configured secret and a timing-safe HMAC over the raw body, validates amount/currency, and marks only the matching linked order as paid.
-- New checkout creation routes enforce Android minimum version, maintenance, and a shared per-user creation limit of 10 requests per minute across `create-payment` and `create-cod-order`; verification, status, webhook, and admin routes remain available for recovery.
+- New checkout creation routes enforce Android minimum version, maintenance, and a shared per-user creation limit of 10 requests per minute for Razorpay `create-payment`; verification, status, webhook, and admin status routes remain available for recovery. COD creation and collection routes were removed.
 - Image upload now requires verified auth, a configured admin with verified email, and an allowed Android version. It enforces one image, 10 MB maximum, JPEG/PNG/WebP declared type plus matching magic bytes, rate limiting, random temp storage, safe Cloudinary options, generic errors, and guaranteed temp-file cleanup.
 - Legacy modes:
   - `active`: normal behavior.
@@ -45,7 +45,7 @@ Copy `backend/.env.example` and set values through the hosting provider. Do not 
 | `FIREBASE_PROJECT_ID` | `rameshwaram-dry-fish` | Must match the service account if explicitly set. |
 | `ADMIN_EMAILS` | empty | Comma-separated verified admin emails confirmed by the owner; empty denies all admin actions. |
 | `CORS_ORIGINS` | store domains | Exact HTTPS website origins; no paths or credentials. |
-| `CHECKOUT_MAINTENANCE` | `false` | Set `true` only to pause new payment/COD creation. |
+| `CHECKOUT_MAINTENANCE` | `false` | Set `true` only to pause new Razorpay payment creation. |
 | `LEGACY_CHECKOUT_MODE` | `active` | `active`, `maintenance`, or `retired`; change only after compatibility review. |
 | `MIN_ANDROID_VERSION_CODE` | `0` | Set to the owner-approved minimum version code after the updated app is available. |
 | `PLAY_STORE_URL` | empty | HTTPS `play.google.com` listing URL for update-required responses. |

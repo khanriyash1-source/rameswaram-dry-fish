@@ -37,7 +37,6 @@
     <string name="save">Save</string>
     <string name="cancel">Cancel</string>
     <string name="payment_method">Payment Method</string>
-    <string name="cod">Cash on Delivery</string>
     <string name="razorpay">Razorpay</string>
     <string name="dark_mode">Dark Mode</string>
     <string name="language">Language</string>

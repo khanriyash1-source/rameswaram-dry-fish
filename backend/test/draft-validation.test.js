@@ -11,7 +11,7 @@ const {
 
 function makeDraft(overrides = {}) {
   return {
-    paymentMethod: 'COD',
+    paymentMethod: 'RAZORPAY',
     currency: 'INR',
     items: [{ productId: 'p1', skuId: 's1', quantity: 1 }],
     shippingAddress: {
@@ -134,7 +134,7 @@ test('draft shape and unknown-field validation rejects client-supplied totals an
 });
 
 test('payment method and currency validation rejects unsupported values', () => {
-  for (const paymentMethod of [undefined, null, '', 'UPI', 'cod', 'CASH', 1]) {
+  for (const paymentMethod of [undefined, null, '', 'UPI', 'COD', 'cod', 'CASH', 1]) {
     expectCode(
       () => normalizeCheckoutDraft(makeDraft({ paymentMethod })),
       'INVALID_PAYMENT_METHOD'

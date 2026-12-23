@@ -207,7 +207,7 @@ function createLegacyRouter({
       const method = typeof body.paymentMethod === 'string'
         ? body.paymentMethod.trim().toUpperCase()
         : 'RAZORPAY';
-      if (method !== 'RAZORPAY' && method !== 'COD') {
+      if (method !== 'RAZORPAY') {
         return res.status(400).json({ success: false, message: 'Invalid payment method' });
       }
 

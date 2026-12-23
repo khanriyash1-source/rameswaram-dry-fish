@@ -4,7 +4,7 @@ const faqs = [
   { q: 'Where do you deliver?', a: 'Across Tamil Nadu. Other states coming soon.' },
   { q: 'How long does delivery take?', a: '2–5 business days after dispatch. You get tracking via WhatsApp/email.' },
   { q: 'How is it packaged?', a: 'Hygienically sealed packs, quality-checked before dispatch.' },
-  { q: 'What payment methods?', a: 'UPI / Cards / NetBanking via Razorpay and COD where available.' },
+  { q: 'What payment methods?', a: 'UPI / Cards / NetBanking via Razorpay.' },
 ];
 export default function FaqsPage() {
   return (

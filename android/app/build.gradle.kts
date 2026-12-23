@@ -22,8 +22,8 @@ android {
         applicationId = "com.rameswaram.dryfish"
         minSdk = 24
         targetSdk = 36
-        versionCode = 20
-        versionName = "1.0.3"
+        versionCode = 22
+        versionName = "1.0.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

@@ -45,15 +45,6 @@ class OrderRepository(
         }
     }
 
-    suspend fun createCodOrder(
-        orderId: String,
-        draft: CheckoutDraft
-    ): CheckoutResult<CodOrderData> {
-        return executeCheckoutCall {
-            apiService.createCodOrder(CheckoutStartRequest(orderId = orderId, draft = draft))
-        }
-    }
-
     suspend fun getCheckoutStatus(orderId: String): CheckoutResult<CheckoutOrderStatusData> {
         return executeCheckoutCall {
             apiService.getCheckoutStatus(orderId)
