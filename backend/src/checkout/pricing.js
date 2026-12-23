@@ -7,6 +7,13 @@ const DELIVERY_CHARGE_PAISE = 5000;
 const FREE_DELIVERY_MIN_PAISE = 20000;
 const DISCOUNT_PAISE = 0;
 
+// TEMPORARY: free delivery for the ₹1 production test variant only while it is
+// the sole line item, quantity 1, at the server-resolved test SKU price.
+// Remove this exception when the test variant is removed or pricing returns to normal.
+const TEMPORARY_TEST_PRODUCT_ID = '1';
+const TEMPORARY_TEST_SKU_ID = '612f5e34-d406-4809-b92e-8ef24967f067';
+const TEMPORARY_TEST_UNIT_PRICE_PAISE = 100;
+
 function addPaise(left, right) {
   if (
     !Number.isSafeInteger(left) ||
@@ -50,6 +57,20 @@ function calculateDeliveryCharge(subtotal) {
     });
   }
   return subtotal >= FREE_DELIVERY_MIN_PAISE ? 0 : DELIVERY_CHARGE_PAISE;
+}
+
+function isTemporaryTestVariantFreeDelivery(items) {
+  if (!Array.isArray(items) || items.length !== 1) return false;
+  const item = items[0];
+  return (
+    item &&
+    item.productId === TEMPORARY_TEST_PRODUCT_ID &&
+    (item.canonicalProductId === undefined ||
+      item.canonicalProductId === TEMPORARY_TEST_PRODUCT_ID) &&
+    item.skuId === TEMPORARY_TEST_SKU_ID &&
+    item.unitPrice === TEMPORARY_TEST_UNIT_PRICE_PAISE &&
+    item.quantity === 1
+  );
 }
 
 function calculatePricing(items) {
@@ -97,7 +118,9 @@ function calculatePricing(items) {
     });
   });
 
-  const deliveryCharge = calculateDeliveryCharge(subtotal);
+  const deliveryCharge = isTemporaryTestVariantFreeDelivery(items)
+    ? 0
+    : calculateDeliveryCharge(subtotal);
   const discount = DISCOUNT_PAISE;
   const total = addPaise(subtotal, deliveryCharge);
 

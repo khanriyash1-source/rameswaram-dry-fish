@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { ChevronRight, Minus, Plus, ShoppingCart, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/components/FirebaseAuthProvider';
 import { getUserCart, CartItem, removableCartItem, upsertCartItem } from '@/lib/firestore';
+import { isTemporaryTestVariantFreeDelivery } from '@/lib/temporary-pricing';
 
 const FREE_DELIVERY_MIN = 20000;
 const DELIVERY_CHARGE = 5000;
@@ -34,7 +35,8 @@ export default function CartPage() {
   }, [user, authLoading]);
 
   const subtotal = cartItems.reduce((s, i) => s + i.price * i.quantity, 0);
-  const isFreeDelivery = subtotal >= FREE_DELIVERY_MIN;
+  const isFreeDelivery =
+    subtotal >= FREE_DELIVERY_MIN || isTemporaryTestVariantFreeDelivery(cartItems);
   const deliveryCharge = isFreeDelivery ? 0 : DELIVERY_CHARGE;
   const total = subtotal + deliveryCharge;
 

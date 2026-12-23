@@ -106,7 +106,9 @@ function resolveLineItem(item, productsById) {
       details: { productId: item.productId, skuId: item.skuId },
     });
   }
-  if (sku.isAvailable !== true) {
+  const skuAvailable =
+    sku.isAvailable !== undefined ? sku.isAvailable : sku.available;
+  if (skuAvailable !== true) {
     throw new CheckoutError('SKU_UNAVAILABLE', `SKU is not available: ${item.skuId}`, {
       status: 409,
       field: 'items',

@@ -494,3 +494,192 @@ test('service constructor and repository result validation fail loudly', async (
     TypeError
   );
 });
+
+const TEMP_PRODUCT_ID = '1';
+const TEMP_SKU_ID = '612f5e34-d406-4809-b92e-8ef24967f067';
+
+function makeTemporaryTestProducts() {
+  return [
+    {
+      id: TEMP_PRODUCT_ID,
+      docId: TEMP_PRODUCT_ID,
+      name: 'Rameswaram Premium Nethili Karuvadu',
+      images: ['nethili.jpg'],
+      enabled: true,
+      skus: [
+        {
+          id: TEMP_SKU_ID,
+          weight: 'test',
+          weightInGrams: 100,
+          price: 100,
+          mrp: 100,
+          stock: 10,
+          available: true,
+        },
+        {
+          id: 'other-sku-100',
+          weight: '100g',
+          weightInGrams: 100,
+          price: 100,
+          mrp: 100,
+          stock: 10,
+          available: true,
+        },
+      ],
+    },
+    {
+      id: '2',
+      docId: '2',
+      name: 'Other Product',
+      images: ['other.jpg'],
+      isEnabled: true,
+      skus: [
+        {
+          id: '2-low',
+          weight: '100g',
+          weightInGrams: 100,
+          price: 6500,
+          mrp: 6500,
+          stock: 10,
+          isAvailable: true,
+        },
+        {
+          id: '2-threshold',
+          weight: '1kg',
+          weightInGrams: 1000,
+          price: 20000,
+          mrp: 20000,
+          stock: 10,
+          isAvailable: true,
+        },
+      ],
+    },
+  ];
+}
+
+function makeTemporaryDraft(items) {
+  return makeDraft({ items });
+}
+
+test('temporary exception: exact ₹1 test variant qty 1 alone has ₹0 delivery and ₹1 total', async () => {
+  const result = await makeService(makeTemporaryTestProducts()).priceDraft({
+    uid: 'user-1',
+    draft: makeTemporaryDraft([
+      { productId: TEMP_PRODUCT_ID, skuId: TEMP_SKU_ID, quantity: 1 },
+    ]),
+  });
+
+  assert.equal(result.pricing.subtotal, 100);
+  assert.equal(result.pricing.deliveryCharge, 0);
+  assert.equal(result.pricing.total, 100);
+  assert.equal(result.pricing.items.length, 1);
+  assert.equal(result.pricing.items[0].productId, TEMP_PRODUCT_ID);
+  assert.equal(result.pricing.items[0].skuId, TEMP_SKU_ID);
+  assert.equal(result.pricing.items[0].unitPrice, 100);
+  assert.equal(result.pricing.items[0].quantity, 1);
+});
+
+test('temporary exception does not alter normal delivery below ₹200', async () => {
+  const result = await makeService(makeTemporaryTestProducts()).priceDraft({
+    uid: 'user-1',
+    draft: makeTemporaryDraft([{ productId: '2', skuId: '2-low', quantity: 1 }]),
+  });
+
+  assert.equal(result.pricing.subtotal, 6500);
+  assert.equal(result.pricing.deliveryCharge, 5000);
+  assert.equal(result.pricing.total, 11500);
+});
+
+test('temporary exception does not alter free delivery at ₹200 and above', async () => {
+  const result = await makeService(makeTemporaryTestProducts()).priceDraft({
+    uid: 'user-1',
+    draft: makeTemporaryDraft([
+      { productId: '2', skuId: '2-threshold', quantity: 1 },
+    ]),
+  });
+
+  assert.equal(result.pricing.subtotal, 20000);
+  assert.equal(result.pricing.deliveryCharge, 0);
+  assert.equal(result.pricing.total, 20000);
+});
+
+test('temporary exception does not apply to mixed carts containing the test variant', async () => {
+  const result = await makeService(makeTemporaryTestProducts()).priceDraft({
+    uid: 'user-1',
+    draft: makeTemporaryDraft([
+      { productId: TEMP_PRODUCT_ID, skuId: TEMP_SKU_ID, quantity: 1 },
+      { productId: '2', skuId: '2-low', quantity: 1 },
+    ]),
+  });
+
+  assert.equal(result.pricing.subtotal, 6600);
+  assert.equal(result.pricing.deliveryCharge, 5000);
+  assert.equal(result.pricing.total, 11600);
+});
+
+test('temporary exception does not apply to a different SKU under the same product', async () => {
+  const result = await makeService(makeTemporaryTestProducts()).priceDraft({
+    uid: 'user-1',
+    draft: makeTemporaryDraft([
+      { productId: TEMP_PRODUCT_ID, skuId: 'other-sku-100', quantity: 1 },
+    ]),
+  });
+
+  assert.equal(result.pricing.subtotal, 100);
+  assert.equal(result.pricing.deliveryCharge, 5000);
+  assert.equal(result.pricing.total, 5100);
+});
+
+test('temporary exception does not apply to multiple units of the test SKU', async () => {
+  const result = await makeService(makeTemporaryTestProducts()).priceDraft({
+    uid: 'user-1',
+    draft: makeTemporaryDraft([
+      { productId: TEMP_PRODUCT_ID, skuId: TEMP_SKU_ID, quantity: 2 },
+    ]),
+  });
+
+  assert.equal(result.pricing.subtotal, 200);
+  assert.equal(result.pricing.deliveryCharge, 5000);
+  assert.equal(result.pricing.total, 5200);
+});
+
+test('temporary exception does not apply when the server-resolved test SKU price is not ₹1', async () => {
+  const products = makeTemporaryTestProducts();
+  products[0].skus[0].price = 200;
+
+  const result = await makeService(products).priceDraft({
+    uid: 'user-1',
+    draft: makeTemporaryDraft([
+      { productId: TEMP_PRODUCT_ID, skuId: TEMP_SKU_ID, quantity: 1 },
+    ]),
+  });
+
+  assert.equal(result.pricing.items[0].unitPrice, 200);
+  assert.equal(result.pricing.subtotal, 200);
+  assert.equal(result.pricing.deliveryCharge, 5000);
+  assert.equal(result.pricing.total, 5200);
+});
+
+test('temporary exception requires the exact product ID as well as the SKU ID', async () => {
+  const products = makeTemporaryTestProducts();
+  products[1].skus.push({
+    id: TEMP_SKU_ID,
+    weight: 'test',
+    weightInGrams: 100,
+    price: 100,
+    mrp: 100,
+    stock: 10,
+    isAvailable: true,
+  });
+
+  const result = await makeService(products).priceDraft({
+    uid: 'user-1',
+    draft: makeTemporaryDraft([
+      { productId: '2', skuId: TEMP_SKU_ID, quantity: 1 },
+    ]),
+  });
+
+  assert.equal(result.pricing.subtotal, 100);
+  assert.equal(result.pricing.deliveryCharge, 5000);
+  assert.equal(result.pricing.total, 5100);
+});

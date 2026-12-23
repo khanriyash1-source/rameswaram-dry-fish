@@ -23,6 +23,7 @@ import {
   verifyCheckoutPayment,
 } from '@/lib/checkout-api';
 import { formatPaise } from '@/lib/money';
+import { isTemporaryTestVariantFreeDelivery } from '@/lib/temporary-pricing';
 import { ShieldCheck, MapPin, CreditCard, Loader2 } from 'lucide-react';
 import Script from 'next/script';
 
@@ -212,7 +213,8 @@ export default function CheckoutPage() {
   };
 
   const subtotal = cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const deliveryCharge = subtotal < 20000 ? 5000 : 0; // ₹200 threshold, ₹50 charge (paise)
+  const deliveryCharge =
+    subtotal < 20000 && !isTemporaryTestVariantFreeDelivery(cartItems) ? 5000 : 0;
   const total = subtotal + deliveryCharge;
 
   function reserveOrderId(draft: CheckoutDraft, addressId: string): { orderId: string; recovering: boolean } {
